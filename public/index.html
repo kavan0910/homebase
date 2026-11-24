@@ -1,0 +1,213 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#e9e4df" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#2a2522" media="(prefers-color-scheme: dark)">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Claude Web">
+  <title>Claude Web</title>
+  <script src="/theme.js"></script>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icon.svg">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="stylesheet" href="/vendor/xterm.css">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <!-- Lock screen (Face ID / Touch ID) -->
+  <div id="lock" hidden>
+    <div class="lock-card">
+      <div class="mark big"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M9 21l6-5-6-5M17 23h7" /></svg></div>
+      <h1>Claude Web is locked</h1>
+      <p id="lock-msg">Confirm it's you to open your sessions.</p>
+      <button class="btn primary large" id="unlock-btn">Unlock with Face ID</button>
+      <p class="lock-err" id="lock-err" hidden></p>
+    </div>
+  </div>
+
+  <div id="app" hidden>
+    <aside id="rail" aria-label="Sessions and projects">
+      <div class="rail-head">
+        <span class="brand">Claude Web</span>
+        <button class="circ only-phone" id="close-rail" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+
+      <nav class="rail-nav" id="rail-nav" role="tablist" aria-label="Sidebar">
+        <button role="tab" data-view="active" class="on">Active<i class="rn-count" id="rn-active"></i></button>
+        <button role="tab" data-view="recent">Recent</button>
+        <button role="tab" data-view="projects">Projects</button>
+      </nav>
+
+      <section class="rail-sec" data-view="active">
+        <div id="lanes" class="lanes"></div>
+        <button class="rail-more" id="open-picker">Browse every session</button>
+      </section>
+
+      <section class="rail-sec" data-view="recent" hidden>
+        <div class="seg tiny" id="recent-scope" role="tablist">
+          <button data-scope="app" class="on">Started here</button><button data-scope="all">Everywhere</button>
+        </div>
+        <div id="recent" class="recent"></div>
+      </section>
+
+      <section class="rail-sec" data-view="projects" hidden>
+        <div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="project-filter" placeholder="Find a project" autocomplete="off" spellcheck="false"></div>
+        <div id="projects" class="projects"></div>
+      </section>
+    </aside>
+    <div id="scrim"></div>
+
+    <main id="main">
+      <header id="spacebar">
+        <div class="tb-side">
+          <button class="circ only-phone" id="open-rail" aria-label="Sessions and projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h10"/></svg></button>
+          <button class="phonebar-title only-phone" id="phonebar-title"><span class="pt-name">Claude Web</span><span class="pt-status"></span></button>
+          <div class="space-title" id="space-title" title="Jump anywhere"></div>
+        </div>
+        <nav id="tabs" role="tablist" aria-label="Tabs"></nav>
+        <div class="tb-side tb-end">
+          <button class="circ" id="new-tab" aria-label="New tab" title="New tab (Alt+T)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+          <button class="circ" id="open-palette" aria-label="Jump anywhere" title="Jump anywhere (⌘K)"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg></button>
+          <button class="circ only-desk" id="theme-toggle" aria-label="Switch light or dark" title="Light or dark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/></svg></button>
+          <button class="circ" id="open-admin" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+          <button id="open-admin-phone" hidden></button>
+        </div>
+      </header>
+
+      <section id="empty" class="empty">
+        <div class="empty-inner">
+          <h1>Pick a project</h1>
+          <p>Each project opens as a space with its own tabs. Chats and terminals keep running when you close the page.</p>
+          <div id="quick" class="quick"></div>
+          <button class="btn" id="empty-open">All projects</button>
+        </div>
+      </section>
+
+      <section id="stage" hidden></section>
+
+      <div id="keybar" hidden>
+        <button data-key="esc">Esc</button><button data-key="tab">Tab</button><button data-key="ctrl" class="mod">Ctrl</button>
+        <button data-key="up" aria-label="Up">↑</button><button data-key="down" aria-label="Down">↓</button><button data-key="left" aria-label="Left">←</button><button data-key="right" aria-label="Right">→</button>
+        <button data-key="ctrl-c">^C</button><button data-key="enter" aria-label="Enter">⏎</button>
+      </div>
+
+      <section id="sessions" hidden></section>
+    </main>
+  </div>
+
+  <!-- file viewer -->
+  <div id="viewer" class="overlay" hidden>
+    <div class="sheet wide">
+      <div class="sheet-head">
+        <span id="viewer-path" class="path"></span>
+        <button class="icon-btn" data-close="viewer" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+      </div>
+      <pre id="viewer-body" class="code-view"></pre>
+    </div>
+  </div>
+
+  <!-- new session -->
+  <div id="newdlg" class="overlay" hidden>
+    <form class="sheet" id="newform">
+      <div class="sheet-head"><h2>New session</h2><button type="button" class="icon-btn" data-close="newdlg" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="sheet-body">
+        <div class="field"><span>Folder</span><div id="nd-cwd" class="path boxed"></div></div>
+        <div class="field"><span>How much can Claude do without asking?</span>
+          <div class="choices" id="nd-mode">
+            <label><input type="radio" name="mode" value="auto" checked><b>Auto</b><small>Claude decides what is safe to run</small></label>
+            <label><input type="radio" name="mode" value="default"><b>Ask first</b><small>Approve edits and commands</small></label>
+            <label><input type="radio" name="mode" value="acceptEdits"><b>Edit freely</b><small>Asks only for commands</small></label>
+            <label><input type="radio" name="mode" value="plan"><b>Plan only</b><small>Reads and proposes, changes nothing</small></label>
+            <label><input type="radio" name="mode" value="bypassPermissions"><b>Never ask</b><small>Runs everything. Use with care</small></label>
+          </div>
+        </div>
+        <label class="field"><span>Model</span>
+          <select id="nd-model">
+            <option value="">Default</option>
+            <option value="opus">Opus</option>
+            <option value="sonnet">Sonnet</option>
+            <option value="haiku">Haiku</option>
+            <option value="fable">Fable</option>
+          </select>
+        </label>
+      </div>
+      <div class="sheet-foot">
+        <button type="button" class="btn" data-close="newdlg">Cancel</button>
+        <button type="submit" class="btn primary">Start session</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- session picker -->
+  <div id="picker" class="overlay" hidden>
+    <div class="sheet">
+      <div class="sheet-head"><h2 id="picker-title">All sessions</h2><button class="icon-btn" data-close="picker" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="sheet-body">
+        <p class="help" id="picker-help"></p>
+        <div class="search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.2-4.2"/></svg><input id="picker-filter" placeholder="Search sessions" autocomplete="off"></div>
+        <div id="picker-list" class="picker-list"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- admin -->
+  <div id="admin" class="overlay" hidden>
+    <div class="sheet">
+      <div class="sheet-head"><h2>Settings</h2><button class="icon-btn" data-close="admin" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+      <div class="sheet-body" id="admin-body"></div>
+    </div>
+  </div>
+
+  <div id="chooser" class="popover" hidden role="menu"></div>
+  <div id="palette" hidden role="dialog" aria-label="Command palette"></div>
+
+  <template id="session-tpl">
+    <div class="session">
+      <div class="s-head">
+        <div class="s-title">
+          <h2 class="s-name"></h2>
+          <span class="s-cwd path"></span>
+        </div>
+        <div class="s-controls">
+          <label class="pill-select" title="How much Claude can do without asking">
+            <select class="s-mode">
+              <option value="default">Ask first</option>
+              <option value="acceptEdits">Edit freely</option>
+              <option value="plan">Plan only</option>
+              <option value="auto">Auto</option>
+              <option value="bypassPermissions">Never ask</option>
+            </select>
+          </label>
+          <label class="pill-select" title="Model"><select class="s-model"></select></label>
+          <button class="btn ghost small s-catalog-btn" title="Skills, agents and slash commands">Skills &amp; agents</button>
+          <button class="btn ghost small s-end" title="End this session">End</button>
+        </div>
+      </div>
+      <div class="s-catalog" hidden></div>
+      <div class="transcript" aria-live="polite"></div>
+      <div class="dock"></div>
+      <div class="composer-wrap">
+        <div class="chips" hidden></div>
+        <div class="composer">
+          <div class="suggest" hidden></div>
+          <button class="icon-btn ctx" title="Attach another session as context" aria-label="Attach a session"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8"/></svg></button>
+          <textarea rows="1" enterkeyhint="send"></textarea>
+          <button class="icon-btn mic" title="Speak your prompt" aria-label="Record a voice prompt"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+          <button class="send-btn send" aria-label="Send"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+          <button class="send-btn stop" aria-label="Stop" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="7" width="10" height="10" rx="2"/></svg></button>
+        </div>
+      </div>
+    </div>
+  </template>
+
+  <script src="/markdown.js"></script>
+  <script src="/vendor/xterm.js"></script>
+  <script src="/vendor/addon-fit.js"></script>
+  <script src="/app.js"></script>
+  <script src="/workspace.js"></script>
+  <script src="/nav.js"></script>
+</body>
+</html>

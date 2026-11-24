@@ -1,0 +1,383 @@
+import http from 'node:http'
+import { readFile, readdir, stat, realpath, open } from 'node:fs/promises'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join, resolve, extname, sep, dirname } from 'node:path'
+import { homedir } from 'node:os'
+import { fileURLToPath } from 'node:url'
+import { checkAccess, checkMutation } from './access.mjs'
+import { SessionManager, sessionTranscript } from './sessions.mjs'
+import { transcribe } from './voice.mjs'
+import { Lock } from './lock.mjs'
+import { TerminalManager, availablePrograms } from './terminals.mjs'
+import { WebSocketServer } from 'ws'
+import * as Git from './git.mjs'
+import { writeFile as writeFileAsync } from 'node:fs/promises'
+
+const APP_DIR = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+
+// Optional .env.local: KEY=value lines (PORT, WORKSPACE_ROOTS, TAILSCALE_ALLOWED_USERS).
+const envFile = join(APP_DIR, '.env.local')
+if (existsSync(envFile)) {
+  for (const line of readFileSync(envFile, 'utf8').split('\n')) {
+    const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/)
+    if (m && process.env[m[1]] === undefined) process.env[m[1]] = m[2].replace(/^['"]|['"]$/g, '')
+  }
+}
+
+const PORT = Number(process.env.PORT) || 4180
+const expand = p => (p.startsWith('~/') ? join(homedir(), p.slice(2)) : p)
+const ROOTS = (process.env.WORKSPACE_ROOTS || '~/Documents/Code')
+  .split(',').map(s => s.trim()).filter(Boolean).map(expand).filter(p => existsSync(p))
+
+const manager = new SessionManager()
+const lock = new Lock(join(APP_DIR, 'data'))
+const terminals = new TerminalManager()
+const LAYOUT_FILE = join(APP_DIR, 'data', 'layout.json')
+// Remember which Claude Code sessions were started from this app, so "Recent" can show them first.
+const APP_SESSIONS_FILE = join(APP_DIR, 'data', 'app-sessions.json')
+const appSessions = new Set(existsSync(APP_SESSIONS_FILE) ? JSON.parse(readFileSync(APP_SESSIONS_FILE, 'utf8')) : [])
+manager.onSdkId = id => { if (!appSessions.has(id)) { appSessions.add(id); writeFileSync(APP_SESSIONS_FILE, JSON.stringify([...appSessions])) } }
+const HIDDEN = new Set(['.git', '.DS_Store', 'node_modules', '.venv', '__pycache__', '.next', '.pytest_cache'])
+
+/** Resolve a path and require it to sit inside one of the workspace roots (symlinks resolved). */
+async function insideRoots(p) {
+  if (typeof p !== 'string' || !p) throw httpErr(400, 'path required')
+  let real
+  try { real = await realpath(resolve(expand(p))) } catch { throw httpErr(404, 'not found') }
+  for (const r of ROOTS) {
+    const rr = await realpath(r)
+    if (real === rr || real.startsWith(rr + sep)) return real
+  }
+  throw httpErr(403, 'outside the workspace')
+}
+
+function httpErr(status, message) { const e = new Error(message); e.status = status; return e }
+
+function send(res, status, body, headers = {}) {
+  const isStr = typeof body === 'string' || Buffer.isBuffer(body)
+  res.writeHead(status, {
+    'content-type': isStr ? 'text/plain; charset=utf-8' : 'application/json',
+    'cache-control': 'no-store',
+    ...headers,
+  })
+  res.end(isStr ? body : JSON.stringify(body))
+}
+
+async function readJson(req) {
+  let size = 0
+  const chunks = []
+  for await (const c of req) {
+    size += c.length
+    if (size > 1_000_000) throw httpErr(413, 'body too large')
+    chunks.push(c)
+  }
+  try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') } catch { throw httpErr(400, 'bad json') }
+}
+
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webmanifest': 'application/manifest+json' }
+const SECURITY_HEADERS = {
+  'content-security-policy': "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+  'x-content-type-options': 'nosniff',
+  'referrer-policy': 'no-referrer',
+}
+
+const VENDOR = {
+  '/vendor/xterm.js': 'node_modules/@xterm/xterm/lib/xterm.js',
+  '/vendor/xterm.css': 'node_modules/@xterm/xterm/css/xterm.css',
+  '/vendor/addon-fit.js': 'node_modules/@xterm/addon-fit/lib/addon-fit.js',
+}
+
+async function serveStatic(req, res, pathname) {
+  if (VENDOR[pathname]) {
+    const file = join(APP_DIR, VENDOR[pathname])
+    res.writeHead(200, { 'content-type': TYPES[extname(file)], 'cache-control': 'max-age=86400', ...SECURITY_HEADERS })
+    return res.end(await readFile(file))
+  }
+  const pub = join(APP_DIR, 'public')
+  const file = resolve(pub, '.' + (pathname === '/' ? '/index.html' : pathname))
+  if (!file.startsWith(pub + sep)) return send(res, 404, 'not found')
+  try {
+    const data = await readFile(file)
+    const host = String(req.headers.host ?? '').replace(/[^\w.:-]/g, '')
+    const csp = SECURITY_HEADERS['content-security-policy'].replace("connect-src 'self'", `connect-src 'self' wss://${host} ws://${host}`)
+    res.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-cache', ...SECURITY_HEADERS, 'content-security-policy': csp })
+    res.end(data)
+  } catch {
+    send(res, 404, 'not found')
+  }
+}
+
+async function listProjects() {
+  const out = []
+  for (const root of ROOTS) {
+    for (const d of await readdir(root, { withFileTypes: true })) {
+      if (!d.isDirectory() || d.name.startsWith('.')) continue
+      const p = join(root, d.name)
+      const st = await stat(p).catch(() => null)
+      if (st) out.push({ name: d.name, path: p, root, mtime: st.mtimeMs })
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime)
+}
+
+async function listDir(p) {
+  const dir = await insideRoots(p)
+  const entries = await readdir(dir, { withFileTypes: true })
+  const items = []
+  for (const e of entries) {
+    if (e.name === '.DS_Store') continue
+    const full = join(dir, e.name)
+    const isDir = e.isDirectory() || (e.isSymbolicLink() && (await stat(full).catch(() => null))?.isDirectory())
+    items.push({ name: e.name, path: full, dir: Boolean(isDir), dim: HIDDEN.has(e.name) || e.name.startsWith('.') })
+  }
+  return items.sort((a, b) => (a.dir === b.dir ? a.name.localeCompare(b.name) : a.dir ? -1 : 1))
+}
+
+async function readTextFile(p) {
+  const file = await insideRoots(p)
+  const st = await stat(file)
+  if (!st.isFile()) throw httpErr(400, 'not a file')
+  const LIMIT = 512 * 1024
+  const fh = await open(file, 'r')
+  try {
+    const buf = Buffer.alloc(Math.min(st.size, LIMIT))
+    await fh.read(buf, 0, buf.length, 0)
+    if (buf.includes(0)) return { path: file, size: st.size, binary: true }
+    return { path: file, size: st.size, truncated: st.size > LIMIT, text: buf.toString('utf8') }
+  } finally { await fh.close() }
+}
+
+function sessionOr404(id) {
+  const s = manager.get(id)
+  if (!s) throw httpErr(404, 'no such session')
+  return s
+}
+
+async function api(req, res, url) {
+  const { pathname } = url
+  const method = req.method
+  if (method !== 'GET' && method !== 'HEAD') {
+    const bad = checkMutation(req, pathname === '/api/transcribe' ? 'audio/' : 'application/json')
+    if (bad) throw httpErr(403, bad)
+  }
+
+  // ---- Face ID / Touch ID lock: these work while locked ----
+  if (pathname === '/api/lock/status' && method === 'GET') {
+    return send(res, 200, { enabled: lock.state.enabled, unlocked: lock.allows(req), local: req.who === 'local', who: req.who, deviceIds: lock.state.credentials.map(c => c.id) })
+  }
+  if (pathname === '/api/lock/challenge' && method === 'POST') return send(res, 200, { challenge: lock.challenge() })
+  if (pathname === '/api/lock/unlock' && method === 'POST') {
+    try { lock.verifyAssertion(req, await readJson(req)) } catch (e) { throw httpErr(401, e.message) }
+    return send(res, 200, { ok: true }, { 'set-cookie': lock.cookieFor() })
+  }
+  if (pathname === '/api/lock/lock' && method === 'POST') return send(res, 200, { ok: true }, { 'set-cookie': lock.clearCookie() })
+  if (!lock.allows(req)) return send(res, 401, { error: 'locked', locked: true })
+
+  // ---- admin ----
+  if (pathname === '/api/admin' && method === 'GET') {
+    return send(res, 200, { ...lock.publicState(), who: req.who, roots: ROOTS, sessions: manager.list().length, allowedUsers: process.env.TAILSCALE_ALLOWED_USERS || '' })
+  }
+  if (pathname === '/api/admin/devices' && method === 'POST') {
+    try { lock.register(req, await readJson(req)) } catch (e) { throw httpErr(400, e.message) }
+    return send(res, 200, lock.publicState(), { 'set-cookie': lock.cookieFor() })
+  }
+  if (pathname === '/api/admin/devices/remove' && method === 'POST') { lock.removeDevice(String((await readJson(req)).id)); return send(res, 200, lock.publicState()) }
+  if (pathname === '/api/admin/lock' && method === 'POST') {
+    const b = await readJson(req)
+    try {
+      if (b.timeoutHours !== undefined) lock.setTimeout(b.timeoutHours)
+      if (b.enabled !== undefined) lock.setEnabled(b.enabled)
+    } catch (e) { throw httpErr(400, e.message) }
+    return send(res, 200, lock.publicState(), lock.state.enabled ? { 'set-cookie': lock.cookieFor() } : {})
+  }
+  if (pathname === '/api/admin/end-all' && method === 'POST') { for (const x of manager.list()) manager.close(x.id); terminals.closeAll(); return send(res, 200, { ok: true }) }
+
+  if (method === 'GET' && pathname === '/api/meta') return send(res, 200, { roots: ROOTS, who: req.who })
+
+  // ---- terminals ----
+  if (method === 'GET' && pathname === '/api/programs') return send(res, 200, availablePrograms())
+  if (pathname === '/api/terminals') {
+    if (method === 'GET') return send(res, 200, terminals.list())
+    if (method === 'POST') {
+      const b = await readJson(req)
+      const cwd = await insideRoots(b.cwd)
+      const t = terminals.create({ cwd, program: String(b.program || 'shell'), command: b.command ? String(b.command).slice(0, 2000) : undefined, title: b.title ? String(b.title).slice(0, 60) : undefined, cols: Number(b.cols) || 100, rows: Number(b.rows) || 30 })
+      return send(res, 201, t.summary())
+    }
+  }
+  const tm = pathname.match(/^\/api\/terminals\/([0-9a-f-]{36})(?:\/(\w+))?$/)
+  if (tm) {
+    const t = terminals.get(tm[1])
+    if (!t) throw httpErr(404, 'no such terminal')
+    if (!tm[2] && method === 'DELETE') { terminals.close(t.id); return send(res, 200, { ok: true }) }
+    if (tm[2] === 'rename' && method === 'POST') { t.title = String((await readJson(req)).title || t.title).slice(0, 60); return send(res, 200, t.summary()) }
+    if (tm[2] === 'viewed' && method === 'POST') { t.markViewed(); return send(res, 200, t.summary()) }
+    throw httpErr(405, 'method not allowed')
+  }
+
+  // ---- git: changes, diffs, worktrees ----
+  if (method === 'GET' && pathname === '/api/git/status') return send(res, 200, await Git.status(await insideRoots(url.searchParams.get('path'))))
+  if (method === 'GET' && pathname === '/api/git/diff') return send(res, 200, await Git.diff(await insideRoots(url.searchParams.get('path')), String(url.searchParams.get('file') || '')))
+  if (method === 'GET' && pathname === '/api/git/worktrees') return send(res, 200, await Git.worktrees(await insideRoots(url.searchParams.get('path'))))
+  if (method === 'POST' && pathname === '/api/git/worktree') {
+    const b = await readJson(req)
+    const cwd = await insideRoots(b.cwd)
+    let root = null
+    for (const r of ROOTS) { const rr = await realpath(r); if ((cwd === rr || cwd.startsWith(rr + sep)) && (!root || rr.length > root.length)) root = rr }
+    const branch = String(b.branch || '').trim()
+    const base = b.base ? String(b.base).trim() : undefined
+    if (base && !/^[\w][\w./-]{0,80}$/.test(base)) throw httpErr(400, 'bad base ref')
+    return send(res, 201, await Git.addWorktree(cwd, branch, base, root))
+  }
+  if (method === 'POST' && pathname === '/api/git/worktree/remove') {
+    const b = await readJson(req)
+    const path = await insideRoots(b.path)
+    for (const t of terminals.list()) if (t.cwd === path || t.cwd.startsWith(path + sep)) terminals.close(t.id)
+    return send(res, 200, await Git.removeWorktree(path, Boolean(b.force)))
+  }
+
+  // ---- layout (spaces, tabs, splits) ----
+  if (pathname === '/api/layout') {
+    if (method === 'GET') {
+      try { return send(res, 200, JSON.parse(await readFile(LAYOUT_FILE, 'utf8'))) } catch { return send(res, 200, { spaces: [] }) }
+    }
+    if (method === 'PUT') {
+      const b = await readJson(req)
+      if (!Array.isArray(b.spaces)) throw httpErr(400, 'spaces required')
+      const text = JSON.stringify(b)
+      if (text.length > 300_000) throw httpErr(413, 'layout too large')
+      await writeFileAsync(LAYOUT_FILE, text)
+      return send(res, 200, { ok: true })
+    }
+  }
+
+  // ---- one stream of every agent's status, for the inbox and notifications ----
+  if (method === 'GET' && pathname === '/api/events') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
+    let last = ''
+    const tick = () => {
+      const snap = JSON.stringify({ type: 'agents', terminals: terminals.list(), sessions: manager.list() })
+      if (snap !== last) { last = snap; res.write(`data: ${snap}\n\n`) }
+    }
+    tick()
+    const iv = setInterval(tick, 1000)
+    const ping = setInterval(() => res.write(': ping\n\n'), 20000)
+    req.on('close', () => { clearInterval(iv); clearInterval(ping) })
+    return
+  }
+  if (method === 'GET' && pathname === '/api/projects') return send(res, 200, await listProjects())
+  if (method === 'GET' && pathname === '/api/tree') return send(res, 200, await listDir(url.searchParams.get('path')))
+  if (method === 'GET' && pathname === '/api/file') return send(res, 200, await readTextFile(url.searchParams.get('path')))
+  if (method === 'GET' && pathname === '/api/history') {
+    const dir = await insideRoots(url.searchParams.get('path'))
+    return send(res, 200, await manager.history(dir))
+  }
+
+  if (method === 'GET' && pathname === '/api/all-sessions') {
+    // Every session you could pick as context: live ones here, plus past ones from any project in the workspace.
+    const live = manager.list()
+    const liveIds = new Set(live.map(s => s.sdkSessionId).filter(Boolean))
+    const past = []
+    for (const p of await manager.history(undefined, 150)) {
+      if (liveIds.has(p.sessionId) || !p.cwd) continue
+      try { await insideRoots(p.cwd); past.push({ ...p, app: appSessions.has(p.sessionId) }) } catch {}
+    }
+    return send(res, 200, { live, past })
+  }
+  if (method === 'POST' && pathname === '/api/transcribe') {
+    const chunks = []
+    let size = 0
+    for await (const c of req) { size += c.length; if (size > 25_000_000) throw httpErr(413, 'recording too long'); chunks.push(c) }
+    return send(res, 200, { text: await transcribe(Buffer.concat(chunks), String(req.headers['content-type'])) })
+  }
+
+  if (pathname === '/api/sessions') {
+    if (method === 'GET') return send(res, 200, manager.list())
+    if (method === 'POST') {
+      const b = await readJson(req)
+      const cwd = await insideRoots(b.cwd)
+      if (!(await stat(cwd)).isDirectory()) throw httpErr(400, 'cwd must be a folder')
+      const s = manager.create({ cwd, model: b.model, permissionMode: b.permissionMode, resume: b.resume, fork: b.fork, title: b.title })
+      return send(res, 201, s.summary())
+    }
+  }
+
+  const m = pathname.match(/^\/api\/sessions\/([0-9a-f-]{36})(?:\/(\w+))?$/)
+  if (m) {
+    const s = sessionOr404(m[1])
+    const action = m[2]
+    if (!action && method === 'DELETE') { manager.close(s.id); return send(res, 200, { ok: true }) }
+    if (action === 'events' && method === 'GET') {
+      res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
+      const after = Number(url.searchParams.get('after') || 0)
+      res.write(`data: ${JSON.stringify({ type: 'cw_hello', summary: s.summary(), init: s.init, catalog: s.catalog ?? null })}\n\n`)
+      for (const ev of s.events) if (ev.seq > after) res.write(`data: ${JSON.stringify(ev)}\n\n`)
+      s.clients.add(res)
+      const ping = setInterval(() => res.write(': ping\n\n'), 20000)
+      req.on('close', () => { clearInterval(ping); s.clients.delete(res) })
+      return
+    }
+    if (method !== 'POST') throw httpErr(405, 'method not allowed')
+    const b = await readJson(req)
+    if (action === 'message') {
+      const text = String(b.text ?? '').trim()
+      if (!text) throw httpErr(400, 'empty message')
+      const refs = []
+      for (const r of (Array.isArray(b.refs) ? b.refs : []).slice(0, 4)) {
+        const dir = r.cwd ? await insideRoots(r.cwd) : undefined
+        refs.push({ title: String(r.title || r.sessionId).slice(0, 80), cwd: dir, text: await sessionTranscript(String(r.sessionId), dir) })
+      }
+      s.send(text, refs)
+      return send(res, 200, { ok: true })
+    }
+    if (action === 'permission') {
+      if (!s.answerPermission(String(b.reqId), b)) throw httpErr(404, 'no such pending request')
+      return send(res, 200, { ok: true })
+    }
+    if (action === 'interrupt') { await s.interrupt(); return send(res, 200, { ok: true }) }
+    if (action === 'mode') { await s.setMode(String(b.mode)); return send(res, 200, s.summary()) }
+    if (action === 'model') { await s.setModel(b.model ? String(b.model) : ''); return send(res, 200, s.summary()) }
+    if (action === 'rename') { s.title = String(b.title ?? '').slice(0, 80) || s.title; s.setStatus(s.status); return send(res, 200, s.summary()) }
+  }
+  throw httpErr(404, 'unknown endpoint')
+}
+
+const server = http.createServer(async (req, res) => {
+  const access = checkAccess(req)
+  if (!access.ok) return send(res, 403, access.reason)
+  req.who = access.who
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  try {
+    if (url.pathname.startsWith('/api/')) return await api(req, res, url)
+    if (req.method !== 'GET') return send(res, 405, 'method not allowed')
+    return await serveStatic(req, res, url.pathname)
+  } catch (e) {
+    const status = e.status ?? 500
+    if (status === 500) console.error(e)
+    if (!res.headersSent) send(res, status, { error: e.message ?? String(e) })
+  }
+})
+
+// Terminal I/O over WebSocket: same access rules as everything else, plus a same-origin check.
+const wss = new WebSocketServer({ noServer: true, maxPayload: 1_000_000 })
+server.on('upgrade', (req, socket, head) => {
+  const deny = code => { socket.write(`HTTP/1.1 ${code} Forbidden\r\n\r\n`); socket.destroy() }
+  const access = checkAccess(req)
+  if (!access.ok) return deny(403)
+  req.who = access.who
+  if (!lock.allows(req)) return deny(401)
+  try { if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return deny(403) } catch { return deny(403) }
+  const m = (req.url || '').match(/^\/ws\/terminal\/([0-9a-f-]{36})$/)
+  const t = m && terminals.get(m[1])
+  if (!t) return deny(404)
+  wss.handleUpgrade(req, socket, head, ws => t.attach(ws))
+})
+
+server.listen(PORT, '127.0.0.1', () => {
+  console.log(`Claude Web running at http://localhost:${PORT}`)
+  console.log(`Workspace roots: ${ROOTS.join(', ')}`)
+})
+
+const shutdown = () => { for (const s of manager.list()) manager.close(s.id); terminals.closeAll(); process.exit(0) }
+process.on('SIGTERM', shutdown)
+process.on('SIGINT', shutdown)

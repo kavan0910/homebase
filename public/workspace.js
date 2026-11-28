@@ -97,7 +97,7 @@ const WS = (() => {
         h('span', { class: 'lane-activity' }, a.kind === 'chat' ? a.detail : `${STATUS_TEXT[a.status] || a.status}, ${projectName(a.cwd)}`)))
     }
     const waiting = list.filter(a => a.status === 'waiting').length
-    document.title = waiting ? `(${waiting}) Claude Web` : 'Claude Web'
+    document.title = waiting ? `(${waiting}) Homebase` : 'Homebase'
   }
 
   /* ---------------- chrome: tabs bar, phone title ---------------- */
@@ -120,7 +120,7 @@ const WS = (() => {
     }
     const t = tab()
     const fp = t && panesOf(t.root).find(p => p.id === t.focus) || (t && panesOf(t.root)[0])
-    $('.pt-name').textContent = fp ? paneTitle(fp) : sp ? sp.name : 'Claude Web'
+    $('.pt-name').textContent = fp ? paneTitle(fp) : sp ? sp.name : 'Homebase'
     const waitingElsewhere = agents().filter(a => a.status === 'waiting' && !(fp && a.kind === fp.kind && a.ref === fp.ref)).length
     const st = $('.pt-status')
     st.textContent = fp ? (STATUS_TEXT[paneStatus(fp)] || '') + (waitingElsewhere ? `, ${waitingElsewhere} other${waitingElsewhere > 1 ? 's' : ''} need you` : '') : waitingElsewhere ? `${waitingElsewhere} need you` : ''

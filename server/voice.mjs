@@ -33,7 +33,7 @@ export async function transcribe(audio, contentType) {
   const model = MODEL_CANDIDATES.find(p => existsSync(p))
   if (!model) throw Object.assign(new Error('No Whisper model found. Set WHISPER_MODEL in .env.local.'), { status: 501 })
   if (!audio.length) throw Object.assign(new Error('empty recording'), { status: 400 })
-  const dir = await mkdtemp(join(tmpdir(), 'claude-web-voice-'))
+  const dir = await mkdtemp(join(tmpdir(), 'homebase-voice-'))
   try {
     const ext = contentType.includes('mp4') || contentType.includes('m4a') ? 'm4a' : contentType.includes('ogg') ? 'ogg' : 'webm'
     const src = join(dir, `in.${ext}`)

@@ -1,7 +1,7 @@
 {
-  "name": "claude-web",
+  "name": "homebase",
   "version": "1.0.0",
-  "description": "Claude Code in the browser, private over Tailscale",
+  "description": "Homebase: Claude Code in the browser, private over Tailscale",
   "scripts": {
     "start": "node server/start.mjs",
     "postinstall": "chmod +x node_modules/node-pty/prebuilds/*/spawn-helper 2>/dev/null || true"

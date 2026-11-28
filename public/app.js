@@ -34,7 +34,7 @@ function icon(name, cls = '') {
 class LockedError extends Error {}
 async function api(path, { method = 'GET', body } = {}) {
   const opts = { method, headers: {} }
-  if (method !== 'GET') { opts.headers = { 'content-type': 'application/json', 'x-claude-web': '1' }; opts.body = JSON.stringify(body ?? {}) }
+  if (method !== 'GET') { opts.headers = { 'content-type': 'application/json', 'x-homebase': '1' }; opts.body = JSON.stringify(body ?? {}) }
   const res = await fetch(path, opts)
   const ct = res.headers.get('content-type') || ''
   const data = ct.includes('json') ? await res.json() : await res.text()
@@ -312,7 +312,7 @@ function activate(id) {
 function renderPhonebar() {
   if (window.WS) return WS.renderChrome()
   const s = state.sessions.get(state.active)
-  $('.pt-name').textContent = s ? s.summary.title : 'Claude Web'
+  $('.pt-name').textContent = s ? s.summary.title : 'Homebase'
   const st = $('.pt-status')
   const waitingElsewhere = [...state.sessions.values()].filter(x => x !== s && x.summary.pending).length
   st.textContent = s ? activityText(s) + (waitingElsewhere ? `, ${waitingElsewhere} other waiting` : '') : waitingElsewhere ? `${waitingElsewhere} session waiting for you` : `${state.sessions.size} running`
@@ -810,7 +810,7 @@ function renderPicker() {
     pickerMode !== 'attach' ? h('button', { class: 'btn small', onclick: () => { closeSheet('picker'); resumeSession(x) } }, 'Continue') : null,
     pickerMode !== 'attach' ? h('button', { class: 'btn small', onclick: () => branch(x.sessionId, x.cwd, x.title) }, 'Branch') : null,
     active ? h('button', { class: 'btn small primary', onclick: () => attach(x.sessionId, x.cwd, x.title) }, 'Attach') : null,
-  ], x.app ? 'Claude Web' : null)))
+  ], x.app ? 'Homebase' : null)))
   if (!live.length && !past.length) list.append(h('div', { class: 'loading' }, q ? 'No sessions match that search.' : 'No sessions yet.'))
 }
 
@@ -833,7 +833,7 @@ function wireVoice(s) {
       const prev = s.textarea.placeholder
       s.textarea.placeholder = 'Transcribing on your Mac…'
       try {
-        const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': (blob.type || 'audio/webm').split(';')[0], 'x-claude-web': '1' }, body: blob })
+        const res = await fetch('/api/transcribe', { method: 'POST', headers: { 'content-type': (blob.type || 'audio/webm').split(';')[0], 'x-homebase': '1' }, body: blob })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.error || res.statusText)
         if (data.text) { s.textarea.value = (s.textarea.value ? s.textarea.value.trimEnd() + ' ' : '') + data.text; autoGrow(s.textarea); updateSummary(s, {}); s.textarea.focus() }
@@ -863,7 +863,7 @@ async function openAdmin() {
   const say = (t, err) => { msg.textContent = t; msg.hidden = false; msg.style.color = err ? 'var(--red)' : '' }
   const toggle = h('input', { type: 'checkbox', role: 'switch', 'aria-label': `Require ${bio}`, checked: a.enabled ? true : null, disabled: !a.devices.length ? true : null })
   toggle.addEventListener('change', async () => {
-    try { await api('/api/admin/lock', { method: 'POST', body: { enabled: toggle.checked } }); say(toggle.checked ? 'On. Your phone and other computers will ask for Face ID or Touch ID before opening Claude Web.' : 'Off. Anyone signed in to your Tailscale account can open it.') }
+    try { await api('/api/admin/lock', { method: 'POST', body: { enabled: toggle.checked } }); say(toggle.checked ? 'On. Your phone and other computers will ask for Face ID or Touch ID before opening Homebase.' : 'Off. Anyone signed in to your Tailscale account can open it.') }
     catch (e) { toggle.checked = !toggle.checked; say(e.message, true) }
   })
   const timeout = h('select', { 'aria-label': 'Lock again after' }, ...[[1, '1 hour'], [4, '4 hours'], [12, '12 hours'], [24, '1 day'], [168, '1 week']].map(([v, l]) => h('option', { value: v, selected: Number(a.timeoutHours) === v ? true : null }, l)))
@@ -871,7 +871,7 @@ async function openAdmin() {
 
   const devices = h('div', { class: 'devices' }, a.devices.length ? a.devices.map(d => h('div', { class: 'device' },
     h('div', {}, h('b', {}, d.name), h('small', {}, `Added ${ago(d.createdAt)}${d.lastUsedAt ? `, last used ${ago(d.lastUsedAt)}` : ''}`)),
-    h('button', { class: 'btn small danger', onclick: async () => { if (!confirm(`Remove ${d.name}? It won't be able to unlock Claude Web.`)) return; await api('/api/admin/devices/remove', { method: 'POST', body: { id: d.id } }); openAdmin() } }, 'Remove'))) : h('p', {}, 'No devices yet. Add this one, then turn the lock on.'))
+    h('button', { class: 'btn small danger', onclick: async () => { if (!confirm(`Remove ${d.name}? It won't be able to unlock Homebase.`)) return; await api('/api/admin/devices/remove', { method: 'POST', body: { id: d.id } }); openAdmin() } }, 'Remove'))) : h('p', {}, 'No devices yet. Add this one, then turn the lock on.'))
 
   const addBtn = h('button', { class: 'btn primary', disabled: canPasskey ? null : true, onclick: async () => {
     try {
@@ -880,8 +880,8 @@ async function openAdmin() {
       const { challenge } = await api('/api/lock/challenge', { method: 'POST' })
       const cred = await navigator.credentials.create({
         publicKey: {
-          challenge: fromB64u(challenge), rp: { name: 'Claude Web', id: location.hostname },
-          user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Claude Web', displayName: `Claude Web (${name})` },
+          challenge: fromB64u(challenge), rp: { name: 'Homebase', id: location.hostname },
+          user: { id: crypto.getRandomValues(new Uint8Array(16)), name: 'Homebase', displayName: `Homebase (${name})` },
           pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
           authenticatorSelection: { authenticatorAttachment: 'platform', userVerification: 'required', residentKey: 'preferred' },
           attestation: 'none', timeout: 60000,
@@ -910,15 +910,15 @@ async function openAdmin() {
       return h('section', { class: 'adm' }, h('h3', {}, 'Alerts'),
         h('p', {}, 'When an agent needs you or finishes in a tab you are not looking at.'),
         mk('cw-sound', 'Play a sound', 'A short chime in this browser'),
-        canNotify ? mk('cw-notify', 'Show notifications', Notification.permission === 'denied' ? 'Blocked in browser settings' : 'System notifications from this browser', async () => (await Notification.requestPermission()) === 'granted') : h('p', {}, 'On iPhone, add Claude Web to your Home Screen to allow notifications.'))
+        canNotify ? mk('cw-notify', 'Show notifications', Notification.permission === 'denied' ? 'Blocked in browser settings' : 'System notifications from this browser', async () => (await Notification.requestPermission()) === 'granted') : h('p', {}, 'On iPhone, add Homebase to your Home Screen to allow notifications.'))
     })(),
     h('section', { class: 'adm' },
       h('h3', {}, 'Face ID and Touch ID'),
-      h('p', {}, `Ask for ${bio} before Claude Web opens on your phone or another computer. It never asks on this Mac itself.`),
+      h('p', {}, `Ask for ${bio} before Homebase opens on your phone or another computer. It never asks on this Mac itself.`),
       h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, `Require ${bio}`), h('small', {}, a.devices.length ? `${a.devices.length} device${a.devices.length > 1 ? 's' : ''} can unlock` : 'Add a device first')), h('label', { class: 'switch' }, toggle, h('span'))),
       h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, 'Lock again after')), timeout),
       devices,
-      canPasskey ? null : h('p', {}, 'Open Claude Web from its Tailscale address (https) to add a device. It can’t be done from localhost.'),
+      canPasskey ? null : h('p', {}, 'Open Homebase from its Tailscale address (https) to add a device. It can’t be done from localhost.'),
       h('div', { class: 'row' }, addBtn, a.enabled && !ls.local ? h('button', { class: 'btn', onclick: async () => { await api('/api/lock/lock', { method: 'POST' }); location.reload() } }, 'Lock now') : null),
       msg),
     h('section', { class: 'adm' },
@@ -972,6 +972,6 @@ async function boot() {
     loadAll()
   } catch (e) {
     if (e instanceof LockedError) return
-    document.body.replaceChildren(h('div', { class: 'fatal' }, `Couldn't load Claude Web: ${e.message}`))
+    document.body.replaceChildren(h('div', { class: 'fatal' }, `Couldn't load Homebase: ${e.message}`))
   }
 }

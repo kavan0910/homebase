@@ -1,7 +1,7 @@
-/* Claude Web — an instrument panel for your own agents.
+/* Homebase — an instrument panel for your own agents.
    Light: paper and ink-cobalt. Dark: blue graphite. Status colours carry meaning everywhere:
    cobalt = working, amber = needs you, green = finished, red = failed. */
-/* Claude Web, in the SpendLens look: a room photo behind smoky (dark) or frosted (light) glass,
+/* Homebase, in the SpendLens look: a room photo behind smoky (dark) or frosted (light) glass,
    white or warm-ink type, one blue accent. Status colours carry meaning everywhere:
    blue = working, amber = needs you, green = finished, red = failed. */
 :root, :root[data-theme="dark"] {

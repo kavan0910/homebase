@@ -1,4 +1,4 @@
-# Claude Web
+# Homebase
 
 Claude Code in your browser, on any of your devices, privately over Tailscale.
 

@@ -1,5 +1,5 @@
 /**
- * Who may use Claude Web.
+ * Who may use Homebase.
  *  - On this Mac (localhost): allowed.
  *  - From anywhere else: only through Tailscale Serve, which authenticates the person on your tailnet and adds a
  *    "Tailscale-User-Login" header (and strips any copy a client tries to send). Public tunnels (ngrok, Cloudflare,
@@ -22,7 +22,7 @@ export function checkAccess(req) {
 
 /** Mutating requests must be same-origin JSON with our custom header, which a cross-site form or image can't send. */
 export function checkMutation(req, expectType = 'application/json') {
-  if (req.headers['x-claude-web'] !== '1') return 'missing x-claude-web header'
+  if (req.headers['x-homebase'] !== '1') return 'missing x-homebase header'
   if (!String(req.headers['content-type'] ?? '').startsWith(expectType)) return `expected ${expectType}`
   const origin = req.headers.origin
   if (origin) {

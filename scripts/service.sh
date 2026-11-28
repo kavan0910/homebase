@@ -1,5 +1,5 @@
 #!/bin/zsh
-# Run Claude Web in the background (starts at login, restarts if it stops) and share it on your tailnet.
+# Run Homebase in the background (starts at login, restarts if it stops) and share it on your tailnet.
 # It runs inside a tmux session on its own tmux server (socket "claude-web") because tmux already has Full Disk Access
 # for the iMessage bridge; a bare launchd job would block on macOS's Documents-folder privacy prompt.
 # launchd keeps a small supervisor alive (kept outside ~/Documents for the same reason) that recreates the tmux

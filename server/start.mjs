@@ -374,7 +374,7 @@ server.on('upgrade', (req, socket, head) => {
 })
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`Claude Web running at http://localhost:${PORT}`)
+  console.log(`Homebase running at http://localhost:${PORT}`)
   console.log(`Workspace roots: ${ROOTS.join(', ')}`)
 })
 

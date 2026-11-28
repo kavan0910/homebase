@@ -4,7 +4,7 @@ import { createRequire } from 'node:module'
 import { homedir } from 'node:os'
 const require = createRequire(`${homedir()}/Documents/Code/homebase-promo/package.json`)
 const { chromium } = require('playwright-core')
-const NOW = Date.parse('2026-11-20T10:30:00-05:00')
+const NOW = Date.parse(process.env.HB_NOW || '2026-11-20T10:30:00-05:00') // HB_NOW changes the clock (the sky follows it)
 const exe = `${homedir()}/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell`
 const tag = process.argv[2] || 'shot'
 const scenes = (process.argv[3] || 'home,split,deep,phone').split(',')

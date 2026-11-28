@@ -1,52 +1,6 @@
-# Reference study: animated, well-regarded product sites
+# Reference study: the Awwwards animation collection
 
-All three were opened in a real browser (1440×900) on 2026-11-28. Screenshots are in `design/refs/`, and the measurements come from computed styles.
-
-## 1. Higgsfield (higgsfield.ai)
-| What | Measured |
-|---|---|
-| Canvas | graphite `#0f1113`. Raised levels `#131416` → `#1c1e21` → `#23262a`; white 5% fills, white 10% hairlines |
-| Accent | acid lime `#d1fe17` with near-black text `#1a1a1a`, used only for the main action and "new" signals |
-| Type | Inter for UI (500/600, 14px). **Space Grotesk 700** for display: uppercase, tight tracking (−0.02 to −0.04em), 36–66px. The first phrase is lime and the rest white ("**MAGI-2.** ONLY ON HIGGSFIELD.") |
-| Buttons | 10px radius, 40px tall. *Tactile*: `inset 0 -3px 0 rgba(0,0,0,.32)` bottom lip plus drop shadows; ghost = white 5% fill + 1px white 10% border + soft inner highlight |
-| Cards | 8–16px radius; icon top-left, title + one-line description bottom-left; dense **bento** grid |
-| Motion | 71 autoplaying video tiles; `keys-shine-run 6s` light sweep; `pulse 2s` live dots; blinking clock colon; hover `0.4s cubic-bezier(.2,.8,.2,1)` on colour/border/shadow; press `transform .12s ease-out` |
-| Feel | a studio: media-first, loud accent, dense but ordered |
-
-## 2. Linear (linear.app)
-- Canvas `#08090a`, Inter Variable, h1 64px / weight 510 / −0.022em.
-- Content **fades and rises in on load** (the hero is blank at first paint); an animated **dot grid** (`grid-dot-*-upDown`) sits behind it.
-- Interaction timing is quick: `0.16s cubic-bezier(.25,.46,.45,.94)`, and `0.2s cubic-bezier(.165,.84,.44,1)` for larger moves.
-
-## 3. Raycast (raycast.com)
-- Canvas `#07080a`. A large **animated light-beam backdrop** (diagonal blurred gradient bars, grain) behind a centred headline.
-- Buttons are light, "keycap" style: `0 0 0 2px #000, 0 0 14px rgba(255,255,255,.19), inset 0 1px .4px #fff, inset 0 -1px .4px rgba(0,0,0,.2)`.
-- On-load choreography: `fade-in-up`, `slideIn`, `visualEnter`, a blinking cursor.
-
-## What carries over to Homebase, and what doesn't
-Homebase is a tool you use for hours, not a marketing page, so the motion has to serve status, never distract.
-
-**Adopt**
-1. Higgsfield's graphite ramp and hairlines as the dark theme; lime as the *one* "act now" colour (Allow, New session, the needs-you count).
-2. Space Grotesk display headings with the two-tone phrase: "GOOD MORNING. **1 NEEDS YOU.**"
-3. Tactile buttons (bottom lip, press-down 1px) and the keycap look for keyboard hints.
-4. A bento Home: live stat tiles (Needs you / Working / Finished / Projects) with count-up numbers; project cards with icon + title + sub.
-5. Higgsfield's shine sweep on the Needs-you card (slow, every 6s), and a pulsing dot on live sessions.
-6. A Raycast-style ambient beam backdrop and Linear's dot grid on Home only; sessions stay on calm, solid surfaces.
-7. Linear's on-load fade-and-rise stagger; quick 160ms hover, 400ms colour easing, 120ms press.
-8. A spotlight that follows the cursor on cards (a light, pointer-driven version of Higgsfield's lit tiles).
-9. A sliding active indicator in nav and tab bar; View Transitions when opening and leaving a session.
-
-**Leave out**
-- Autoplaying video tiles (battery and bandwidth on a phone over Tailscale; Homebase has no media to show).
-- Countdown and sale styling, and marquee banners.
-- Uppercase display type inside sessions (headings only on Home and list pages).
-
-Everything animated stops under `prefers-reduced-motion`.
-
----
-
-# Awwwards "animation" collection: 93 sites, measured
+This is the only reference set for the design. No single product site was copied.
 
 Source: awwwards.com/websites/animation (93 entries, 2026-11-28). Each site was opened in Chromium at 1440×900, given 4.5s to settle, mouse-moved, then scrolled twice. Computed styles, loaded scripts and three frames were recorded. **91 of 93 were studied**; believin.ai timed out and EDL's staging server returned an HTTP/2 error.
 Raw data: `design/research/awwwards/results.json`, frames `*-0/1/2.jpg`, contact sheets `sheet0–3.png`, Site of the Day strips `sotd.png`. Script: `design/research/awwwards.mjs`.
@@ -78,20 +32,37 @@ Raw data: `design/research/awwwards/results.json`, frames `*-0/1/2.jpg`, contact
 - **La boîte à slides.** Logo preloader, a colour wipe into the page, 3D shards, condensed italic display.
 - **Artemii Lebedev.** A panel grid with mono labels and click-and-hold interactions.
 
-## Applied to Homebase
-| From the study | In Homebase |
+## The concept: built from the product, not from a site
+Homebase is your laptop at home, working while you're away, and you check in from your phone. So Home **is** the house:
+| Product fact | In the scene |
 |---|---|
-| Expo-out entrances (0.16,1,0.3,1) and settles (0.22,1,0.36,1) | `--enter` / `--settle` tokens; all Home entrances use them |
-| Split-text reveals | the headline rises word by word from per-word masks; it doesn't replay on refresh |
-| Scroll-driven CSS + top progress line (Prägen, Polpharma) | a lime progress line on Home and on each session pane's transcript; rows and project cards reveal as they scroll into view. Pure CSS, no library |
-| Mono index labels (Prägen, Artemii) | numbered sections, `01 — NEEDS YOU` |
-| View Transitions | cross-fade and rise when opening or leaving a session |
-| Ambient 2–8s / 8s+ loops | light beams (14–21s), dot grid drift (24s), shine sweep (6s), live scan line (2.2s) |
-| opacity/transform only | every animation is opacity/transform/clip; nothing animates layout |
+| Each Claude session is a room you can walk into | **one window per session**; it keeps its place while the session lives, and tapping it zooms into the session |
+| Claude is working | the window glows with warm **lamplight** that flickers gently |
+| A session needs your answer | its window pulses coral and the **porch light** turns on: someone's at the door |
+| A session finished | soft green window |
+| Something is running | **chimney smoke** |
+| It's your home, in your timezone | the **sky follows the local clock**: day, dusk, night with moon and stars, dawn |
+| Nothing is running | "The house is quiet." with every window dark; no separate empty-state card is needed |
 
-**Deliberately left out, for a tool used all day:**
-- **Smooth-scroll libraries** (45% use one). They fight the terminal and transcript scrolling and add input lag.
-- **Custom cursors** (55%). A precision tool needs the system pointer, so a soft spotlight follows the pointer on cards instead.
-- **Preloaders** (33%). Homebase loads in under a second; the main area just stays blank until the right view is chosen, so there's no flash.
-- **WebGL scenes and video.** Battery and bandwidth on a phone over Tailscale.
-- **Scroll-jacking.** Only 2% do it, and it breaks expectations.
+Rows and cards carry the window number (`W3`), and hovering a row lights its window, so the list and the house are one system.
+
+## Which study findings shaped it
+| Finding (share of 91 sites) | How Homebase uses it |
+|---|---|
+| A live illustrated scene instead of stock imagery (canvas/WebGL 62%, video 52%) | the house is HTML/CSS driven by real session state: no WebGL, no video, nothing to download |
+| Ambient loops of 2–8s and longer (most common duration band) | lamp flicker 4.8s, porch pulse 1.8s, smoke 5.4s, star twinkle 6s, moon drift 30s |
+| Split-text reveals (24%) | the headline rises word by word; the key phrase then gets a hand-drawn underline in its status colour |
+| CSS scroll-driven animation (37%) + top progress line (Site of the Day winners) | progress line on Home and on each transcript; the house recedes as you scroll past; rows reveal on entry |
+| View Transitions (29%) | shared-element transition: the window you tap grows into the session |
+| Mono index labels (Prägen Hätlen, Artemii Lebedev) | `01  Needs you`, window numbers `W1`, mono date |
+| Expo-out easing: `0.16,1,0.3,1` and `0.22,1,0.36,1` (top custom curves) | `--enter` and `--settle` |
+| Film grain (`grain` loops on several sites) | static grain over the sky only, so it never shimmers over text |
+| Display faces: Bricolage Grotesque among the most used | Bricolage Grotesque for display, Geist for UI, Geist Mono for labels |
+| opacity/transform-only motion | every animation moves opacity, transform, clip or filter; never layout |
+
+**Left out on purpose:**
+- **Smooth-scroll libraries (45%).** They fight terminal and transcript scrolling.
+- **Custom cursors (55%).** A precision tool keeps the system pointer.
+- **Preloaders (33%).** The main area just stays blank for about 250ms until Home is ready.
+- **WebGL and video.** Battery and data on a phone over Tailscale.
+- **Scroll-jacking (2%).**

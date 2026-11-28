@@ -36,9 +36,6 @@ Settings lives in the header (desktop nav foot, phone Home header).
 - Motion: 160–240ms ease-out (product ease `cubic-bezier(.22,1,.36,1)`), list stagger 40ms on Home, all disabled under `prefers-reduced-motion`.
 - Accessibility: 4.5:1 text contrast, visible focus rings, labelled icon buttons, `aria-current` on nav, live region for the Needs-you count.
 
-## Art (Higgsfield)
-Higgsfield's tools were not loaded in the session that built this, so art slots use placeholders:
-- `--photo` backdrop (light + dark) — placeholder: existing `bg.jpg` / `bg-dark.jpg`.
-- Home empty state ("all quiet") illustration — placeholder: CSS/SVG.
-- App icon refresh — placeholder: current `icon.svg`.
-Swap in generated assets under `public/art/` when Higgsfield is available; no code change beyond the file names in `redesign.css`.
+## Visual layer (`public/house.css`)
+Concept and sources are in `REFERENCES.md`. In short: warm-night and daylight palettes, Bricolage Grotesque display, and Home drawn as a house whose windows are your sessions. No external art is needed; the scene is built from live state in CSS.
+Screenshots at other times of day: `HB_NOW=2026-11-20T22:15:00 node design/shoot.mjs night split dark`.

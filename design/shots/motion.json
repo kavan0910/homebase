@@ -1,16 +1,24 @@
 [
  {
-  "words": 5,
-  "wordAnim": "hf-word",
-  "shine": "hf-shine",
-  "beams": "hf-beam",
+  "words": 6,
+  "wordAnim": "hb-word",
+  "windows": [
+   "W1 waiting glass:hb-call",
+   "W2 idle glass:none",
+   "W3 running glass:hb-lamp",
+   "W4 running glass:hb-lamp"
+  ],
+  "sky": "night",
+  "smoke": "hb-smoke",
+  "porch": "hb-porch",
+  "underline": "hb-draw",
   "scrollTimeline": true,
   "viewTransitions": true,
   "font": true,
   "sections": [
-   "counter(sec, decimal-leading-zero) \" —\" Needs you",
-   "counter(sec, decimal-leading-zero) \" —\" Working",
-   "counter(sec, decimal-leading-zero) \" —\" Projects"
+   "counter(sec, decimal-leading-zero) Needs you",
+   "counter(sec, decimal-leading-zero) Working",
+   "counter(sec, decimal-leading-zero) Projects"
   ]
  },
  {
@@ -18,9 +26,10 @@
  },
  {
   "reduced": {
-   "word": "none",
-   "beams": "none",
-   "shine": "none"
+   "word": "1e-06s x1",
+   "smoke": "1e-06s x1",
+   "window": "1e-06s x1",
+   "porch": "1e-06s x1"
   }
  }
 ]

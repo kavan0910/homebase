@@ -15,9 +15,9 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/vendor/xterm.css">
   <link rel="stylesheet" href="/styles.css">
-  <link rel="preload" href="/fonts/SpaceGrotesk-Variable.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="/fonts/BricolageGrotesque-Variable.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="/redesign.css">
-  <link rel="stylesheet" href="/studio.css">
+  <link rel="stylesheet" href="/house.css">
 </head>
 <body class="hb-boot">
   <!-- Lock screen (Face ID / Touch ID) -->
@@ -34,7 +34,7 @@
   <div id="app" hidden>
     <!-- Primary navigation: a side rail on desktop, a bottom tab bar on phones -->
     <nav id="nav" aria-label="Main">
-      <div class="nav-brand" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M9 21l6-5-6-5M17 23h7"/></svg></div>
+      <div class="nav-brand" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M5.5 15.5 16 7l10.5 8.5"/><path d="M8.5 13.5V25.5h15V13.5"/><rect class="brand-win" x="13" y="16" width="6" height="6" rx="1.2"/></svg></div>
       <button class="nav-item" data-go="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z"/></svg><span>Home</span><i class="nav-badge" id="nav-badge" hidden></i></button>
       <button class="nav-item" data-go="projects"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2h8a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z"/></svg><span>Projects</span></button>
       <button class="nav-item" data-go="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3M4.5 4.5v3.2h3.2M12 8.5V12l2.5 2"/></svg><span>History</span></button>
@@ -96,25 +96,35 @@
 
       <section id="empty" class="empty home" aria-labelledby="home-hello">
         <i class="home-progress" aria-hidden="true"></i>
-        <div class="home-fx" aria-hidden="true"><i class="beam b1"></i><i class="beam b2"></i><i class="beam b3"></i><i class="grid"></i></div>
         <div class="home-inner">
           <header class="home-head">
-            <div>
+            <div class="home-text">
               <p class="home-date" id="home-date"></p>
               <h1 id="home-hello"><span class="hello-a" id="home-hello-a">Welcome home.</span> <span class="hello-b" id="home-hello-b"></span></h1>
               <p class="home-sum" id="home-sum" aria-live="polite"></p>
+              <div class="home-actions">
+                <button class="btn primary" id="home-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New session</button>
+                <button class="circ only-phone" id="home-settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+              </div>
             </div>
-            <div class="home-actions">
-              <button class="btn primary" id="home-new"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New session</button>
-              <button class="circ only-phone" id="home-settings" aria-label="Settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
-            </div>
+            <figure class="scene" id="scene" data-sky="night" aria-label="Your laptop at home: one window per session">
+              <div class="sky" aria-hidden="true"><i class="stars"></i><i class="orb"></i></div>
+              <div class="house" id="house">
+                <div class="chimney" aria-hidden="true"><i class="smoke"></i><i class="smoke"></i><i class="smoke"></i></div>
+                <div class="roof" aria-hidden="true"></div>
+                <div class="facade">
+                  <div class="wins" id="house-wins"></div>
+                  <div class="door" aria-hidden="true"><i class="porch"></i></div>
+                </div>
+              </div>
+              <div class="ground" aria-hidden="true"></div>
+              <figcaption class="legend" id="legend">
+                <button class="key" data-k="need" data-status="waiting"><i class="key-dot"></i><b data-n="0">0</b> need you</button>
+                <button class="key" data-k="work" data-status="working"><i class="key-dot"></i><b data-n="0">0</b> working</button>
+                <button class="key" data-k="done" data-status="done"><i class="key-dot"></i><b data-n="0">0</b> finished</button>
+              </figcaption>
+            </figure>
           </header>
-          <div class="home-stats" id="home-stats" role="group" aria-label="At a glance">
-            <button class="stat" data-k="need" data-status="waiting"><span class="stat-ic status-dot"></span><b class="stat-n" data-n="0">0</b><span class="stat-l">Need you</span></button>
-            <button class="stat" data-k="work" data-status="working"><span class="stat-ic status-dot"></span><b class="stat-n" data-n="0">0</b><span class="stat-l">Working</span></button>
-            <button class="stat" data-k="done" data-status="done"><span class="stat-ic status-dot"></span><b class="stat-n" data-n="0">0</b><span class="stat-l">Finished</span></button>
-            <button class="stat" data-k="proj"><span class="stat-ic stat-folder"></span><b class="stat-n" data-n="0">0</b><span class="stat-l">Projects</span></button>
-          </div>
           <section class="home-sec" id="home-needs" hidden><h2><span class="sec-title">Needs you</span><b class="count" id="home-needs-n"></b></h2><div class="home-cards" id="home-needs-list"></div></section>
           <section class="home-sec" id="home-working" hidden><h2><span class="sec-title">Working</span><b class="count" id="home-working-n"></b></h2><div class="home-rows" id="home-working-list"></div></section>
           <section class="home-sec" id="home-done" hidden><h2><span class="sec-title">Finished</span></h2><div class="home-rows" id="home-done-list"></div></section>

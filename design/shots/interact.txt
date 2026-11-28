@@ -10,6 +10,10 @@ PASS  desktop opens on Home with the Needs-you card
 PASS  nav badge shows the waiting count
 PASS  inline Allow sends the permission answer  (/api/sessions/3c9e1032-0000-4000-8000-000000000003/permission {"reqId":"req-mig","decision":"allow"})
 PASS  ⌘K still opens the palette
+PASS  house shows one lit window per session  (waiting,idle,running,running)
+PASS  porch light is on while a session needs you
+PASS  tapping a window opens that session
+PASS  hovering a row lights its window
 PASS  opening a session shows the stage
 PASS  Home nav returns to the dashboard
 PASS  every nav item has a label  (Home1, Projects, History, Search⌘K, Switch light or dark, Settings)

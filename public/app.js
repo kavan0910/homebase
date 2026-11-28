@@ -386,7 +386,7 @@ function updateSummary(s, sum) {
   else if ([...sel.options].some(o => o.value === 'default')) sel.value = 'default'
   const ended = status === 'closed' || status === 'error'
   s.textarea.disabled = ended
-  s.textarea.placeholder = ended ? 'This session has ended. Continue it from Recent.' : isPhone() ? 'Ask Claude, or type /' : 'Ask Claude anything. Type / for skills and commands'
+  s.textarea.placeholder = ended ? 'This session has ended. Continue it from Recent.' : isPhone() ? 'Ask Claude, or type /' : 'Ask Claude, or type / for commands'
   if (status === 'idle' && s.prevStatus === 'running') s.lastDone = Date.now()
   s.prevStatus = status
   renderLanes()

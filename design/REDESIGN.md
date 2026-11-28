@@ -1,7 +1,7 @@
 # Homebase redesign — brief
 
 Branch `redesign`, worktree `~/Documents/Code/homebase-redesign` (the live app keeps serving `main`).
-Preview with demo data: `HOMEBASE_DIR=<this worktree> node ~/Documents/Code/homebase-promo/capture/mock-server.mjs`
+Preview with demo data: `node design/mock.mjs` (port 4199; adds terminal scenes "work" and "term")
 then `node design/shoot.mjs <tag> home,split,phone light,dark`.
 
 ## Audit (before)

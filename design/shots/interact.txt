@@ -17,3 +17,11 @@ PASS  hovering a row lights its window
 PASS  opening a session shows the stage
 PASS  Home nav returns to the dashboard
 PASS  every nav item has a label  (Home1, Projects, History, Search⌘K, Switch light or dark, Settings)
+PASS  session settings are folded away until asked for
+PASS  ⋯ opens the session settings on desktop
+PASS  terminal headers show the running command  (npm run dev | npx vitest rate-limit)
+PASS  tool steps show their outcome on the timeline  (done,done,done,done)
+PASS  a working session says so at the end
+PASS  terminal uses the house ink-well colour  (rgb(252, 249, 244))
+PASS  tabs sit right after the project name  (14px gap)
+PASS  approval card stays visible after scrolling up (phone)

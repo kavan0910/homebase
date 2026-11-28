@@ -68,5 +68,37 @@ const check = (name, ok, extra = '') => { results.push(`${ok ? 'PASS' : 'FAIL'} 
   check('every nav item has a label', labels.every(Boolean), labels.join(', '))
   await ctx.close()
 }
+// ---- session room (desktop, scene "work": a chat beside two terminals) ----
+{
+  const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } })
+  await ctx.addCookies([{ name: 'scene', value: 'work', url: 'http://127.0.0.1:4199' }])
+  const p = await ctx.newPage(); p.on('pageerror', e => check('no page errors (session)', false, e.message))
+  await p.goto('http://127.0.0.1:4199/'); await p.waitForTimeout(1800)
+  await p.locator('.hrow').first().click(); await p.waitForTimeout(1500)
+  const chat = p.locator('#stage .pane.chat').first()
+  check('session settings are folded away until asked for', !(await chat.locator('.s-head').isVisible()))
+  await chat.hover(); await chat.locator('.pane-more').click(); await p.waitForTimeout(300)
+  check('⋯ opens the session settings on desktop', await chat.locator('.s-head').isVisible())
+  const subs = await p.$$eval('#stage .pane.term .pane-sub', e => e.map(x => x.textContent))
+  check('terminal headers show the running command', subs.includes('npm run dev') && subs.includes('npx vitest rate-limit'), subs.join(' | '))
+  const steps = await chat.locator('.tool').evaluateAll(ts => ts.map(t => t.classList.contains('done') ? 'done' : t.classList.contains('failed') ? 'failed' : 'running'))
+  check('tool steps show their outcome on the timeline', steps.length >= 3 && steps.every(x => x === 'done'), steps.join(','))
+  check('a working session says so at the end', (await chat.locator('.transcript').evaluate(t => getComputedStyle(t, '::after').content)).includes('Working'))
+  const termBg = await p.$eval('#stage .pane.term .xterm-host', e => getComputedStyle(e.closest('.pane-body')).backgroundColor)
+  check('terminal uses the house ink-well colour', termBg === 'rgb(15, 13, 11)' || termBg === 'rgb(252, 249, 244)', termBg)
+  const tabs = await p.$eval('#tabs', e => Math.round(e.getBoundingClientRect().x - document.querySelector('#space-title').getBoundingClientRect().right))
+  check('tabs sit right after the project name', tabs >= 0 && tabs < 40, `${tabs}px gap`)
+  await ctx.close()
+}
+// ---- approval stays in view while scrolling (phone) ----
+{
+  const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })
+  await ctx.addCookies([{ name: 'scene', value: 'split', url: 'http://127.0.0.1:4199' }])
+  const p = await ctx.newPage(); await p.goto('http://127.0.0.1:4199/'); await p.waitForTimeout(2200)
+  await p.locator('.need .btn.ghost').first().click(); await p.waitForTimeout(1200)
+  await p.$eval('#stage .pane .transcript', t => t.scrollTo(0, 0)); await p.waitForTimeout(200)
+  check('approval card stays visible after scrolling up (phone)', await p.locator('#stage .pane .ask').first().evaluate(a => { const r = a.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight }))
+  await ctx.close()
+}
 await b.close()
 console.log(results.join('\n'))

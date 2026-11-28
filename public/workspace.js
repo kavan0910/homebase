@@ -192,6 +192,7 @@ const WS = (() => {
         ? (() => { const sel = h('select', { class: 'pane-switch', 'aria-label': 'Switch pane' }, panes.map(x => h('option', { value: x.id, selected: x.id === p.id ? true : null }, paneTitle(x)))); sel.addEventListener('change', () => { t.focus = sel.value; save(); render() }); return sel })()
         : h('span', { class: 'pane-title', title: p.cwd ? shortPath(p.cwd) : '' }, paneTitle(p)),
       h('span', { class: 'pane-status' }, p.kind === 'diff' ? '' : STATUS_TEXT[st] || ''),
+      p.kind === 'term' && W.terms.get(p.ref)?.command ? h('code', { class: 'pane-sub', title: W.terms.get(p.ref).command }, W.terms.get(p.ref).command) : null,
       h('span', { class: 'pane-tools' },
         p.kind === 'chat' ? h('button', { class: 'icon-btn sm pane-more', title: 'Session settings', 'aria-label': 'Session settings', 'aria-expanded': 'false', onclick: e => { const pane = e.currentTarget.closest('.pane'); const on = pane.classList.toggle('tools-open'); e.currentTarget.setAttribute('aria-expanded', String(on)) } }, moreIcon()) : null,
         h('button', { class: 'icon-btn sm', title: 'Split right', 'aria-label': 'Split right', onclick: () => openChooser({ cwd: p.cwd || space()?.cwd, split: { pane: p.id, dir: 'h' } }) }, splitIcon('h')),
@@ -294,10 +295,13 @@ const WS = (() => {
   function termTheme() {
     const dark = document.documentElement.dataset.theme === 'dark'
     return {
-      background: cssVar('--term-bg'), foreground: cssVar('--ink'), cursor: cssVar('--cobalt'), selectionBackground: cssVar('--cobalt-soft'),
-      black: dark ? '#2a303d' : '#171a21', brightBlack: '#737c8d',
-      red: cssVar('--red'), green: cssVar('--green'), yellow: cssVar('--amber'), blue: cssVar('--cobalt'),
-      magenta: dark ? '#d6a4ff' : '#8a3ffc', cyan: dark ? '#7fd6e0' : '#0b7285', white: dark ? '#e6e9f0' : '#e2e5eb', brightWhite: '#ffffff',
+      // palette comes from the design tokens (--t-*), so terminals match the rest of the app in both themes
+      background: cssVar('--term-bg'), foreground: cssVar('--t-fg') || cssVar('--ink'), cursor: cssVar('--t-cursor') || cssVar('--cobalt'), cursorAccent: cssVar('--term-bg'),
+      selectionBackground: cssVar('--t-sel') || cssVar('--cobalt-soft'),
+      black: cssVar('--t-black') || (dark ? '#2a303d' : '#171a21'), brightBlack: cssVar('--t-dim') || '#737c8d',
+      red: cssVar('--t-red') || cssVar('--red'), green: cssVar('--t-green') || cssVar('--green'), yellow: cssVar('--t-yellow') || cssVar('--amber'), blue: cssVar('--t-blue') || cssVar('--cobalt'),
+      magenta: cssVar('--t-magenta') || (dark ? '#d6a4ff' : '#8a3ffc'), cyan: cssVar('--t-cyan') || (dark ? '#7fd6e0' : '#0b7285'), white: cssVar('--t-white') || (dark ? '#e6e9f0' : '#e2e5eb'), brightWhite: cssVar('--t-bright') || '#ffffff',
+      brightRed: cssVar('--t-red'), brightGreen: cssVar('--t-green'), brightYellow: cssVar('--t-yellow'), brightBlue: cssVar('--t-blue'), brightMagenta: cssVar('--t-magenta'), brightCyan: cssVar('--t-cyan'),
     }
   }
 
@@ -312,7 +316,7 @@ const WS = (() => {
     }
     if (!m) {
       const el = h('div', { class: 'xterm-host' })
-      const term = new Terminal({ fontFamily: cssVar('--mono'), fontSize: isPhone() ? 12 : 13, lineHeight: 1.15, cursorBlink: true, allowProposedApi: true, scrollback: 5000, theme: termTheme(), macOptionIsMeta: true })
+      const term = new Terminal({ fontFamily: cssVar('--mono'), fontSize: isPhone() ? 12.5 : 13, lineHeight: 1.3, cursorBlink: true, allowProposedApi: true, scrollback: 5000, theme: termTheme(), macOptionIsMeta: true })
       const fit = new FitAddon.FitAddon()
       term.loadAddon(fit)
       term.open(el)
@@ -324,6 +328,8 @@ const WS = (() => {
         if (m.ws?.readyState === 1) m.ws.send(d)
       })
       new ResizeObserver(() => fitMount(m)).observe(el)
+      // the mono web font may arrive after the terminal measured its cells; re-measure once it has
+      document.fonts?.ready.then(() => { term.options.fontFamily = cssVar('--mono'); fitMount(m) })
     }
     body.append(m.el)
     requestAnimationFrame(() => { fitMount(m); if (!isPhone() && tab()?.focus === p.id) m.term.focus() })

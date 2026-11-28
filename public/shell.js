@@ -9,6 +9,20 @@
 
   /* ---------------- where are we ---------------- */
   const inSpace = () => empty.hidden // #empty is the Home dashboard: hidden means a space is open
+  const calm = matchMedia('(prefers-reduced-motion: reduce)')
+  // Animate a view change with the View Transitions API where the browser has it (cross-fade + rise), else just do it.
+  const morph = fn => (document.startViewTransition && !calm.matches) ? document.startViewTransition(fn) : fn()
+  const ind = h('i', { class: 'nav-ind', 'aria-hidden': 'true' })
+  nav.prepend(ind)
+  function placeInd() {
+    const cur = $('.nav-item[aria-current="page"]', nav)
+    ind.style.opacity = cur ? '1' : '0'
+    if (!cur) return
+    const r = cur.getBoundingClientRect(), n = nav.getBoundingClientRect()
+    ind.style.transform = `translate(${r.left - n.left}px, ${r.top - n.top}px)`
+    ind.style.width = r.width + 'px'; ind.style.height = r.height + 'px'
+  }
+  addEventListener('resize', () => requestAnimationFrame(placeInd))
   function setView(v) {
     view = v
     body.dataset.view = v
@@ -16,6 +30,7 @@
       const on = b.dataset.go === v
       if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current')
     }
+    requestAnimationFrame(placeInd)
   }
   function railSection(name) { $(`#rail-nav button[data-view="${name}"]`)?.click() }
   function goHome() {
@@ -31,7 +46,7 @@
     const b = e.target.closest('.nav-item[data-go]')
     if (!b) return
     const go = b.dataset.go
-    if (go === 'home') goHome()
+    if (go === 'home') morph(goHome)
     else if (go === 'projects') { railSection('projects'); setView('projects'); if (!isPhone()) setTimeout(() => $('#project-filter')?.focus({ preventScroll: true }), 0) }
     else if (go === 'history') { railSection('recent'); setView('history') }
     else if (go === 'search') WS.openPalette()
@@ -45,8 +60,8 @@
   // Phone: a session opens full screen; Back (button or browser) returns to where you were.
   let pushed = false
   const back = $('#hb-back')
-  back.addEventListener('click', () => { if (pushed) history.back(); else goHome() })
-  window.addEventListener('popstate', () => { if (pushed && inSpace()) { pushed = false; goHome() } })
+  back.addEventListener('click', () => { if (pushed) history.back(); else morph(goHome) })
+  window.addEventListener('popstate', () => { if (pushed && inSpace()) { pushed = false; morph(goHome) } })
   const more = $('#hb-more')
   more.addEventListener('click', () => {
     const pane = $('#stage .pane.focused') || $('#stage .pane')
@@ -70,7 +85,7 @@
 
   /* ---------------- Home dashboard ---------------- */
   const hello = () => { const hr = new Date().getHours(); return hr < 5 ? 'Working late' : hr < 12 ? 'Good morning' : hr < 18 ? 'Good afternoon' : 'Good evening' }
-  const open = a => { WS.reveal(a.kind, a.ref); setView('space') }
+  const open = a => morph(() => { WS.reveal(a.kind, a.ref); setView('space') })
 
   function needCard(a) {
     const s = a.kind === 'chat' ? state.sessions.get(a.ref) : null
@@ -98,6 +113,47 @@
       h('span', { class: 'hrow-where' }, projectName(a.cwd)),
       icon('chev', 'hrow-go'))
   }
+  // Headline words rise in one after another (split-text reveal, as on a quarter of the award sites).
+  // Only rebuilt when the words change, so the 30s refresh doesn't replay it.
+  function words(el, text, start) {
+    if (el.dataset.text === text) return
+    el.dataset.text = text
+    el.setAttribute('aria-label', text)
+    el.replaceChildren(...text.split(' ').flatMap((w, i, all) => {
+      const span = h('span', { class: 'w', 'aria-hidden': 'true', style: `--i:${start + i}` }, h('span', {}, w))
+      return i < all.length - 1 ? [span, ' '] : [span]
+    }))
+  }
+  // Stat tiles: numbers count up to their new value (Higgsfield/Linear-style live counters).
+  function countTo(k, n) {
+    const el = $(`.stat[data-k="${k}"] .stat-n`)
+    if (!el) return
+    const from = Number(el.dataset.n) || 0
+    el.dataset.n = String(n)
+    el.closest('.stat').classList.toggle('zero', n === 0)
+    if (from === n) { el.textContent = String(n); return }
+    if (calm.matches) { el.textContent = String(n); return }
+    const t0 = performance.now(), dur = 520
+    const step = t => { const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3); el.textContent = String(Math.round(from + (n - from) * e)); if (p < 1) requestAnimationFrame(step) }
+    requestAnimationFrame(step)
+    const tile = el.closest('.stat'); tile.classList.remove('bump'); void tile.offsetWidth; tile.classList.add('bump')
+  }
+  $('#home-stats').addEventListener('click', e => {
+    const k = e.target.closest('.stat')?.dataset.k
+    const go = { need: '#home-needs', work: '#home-working', done: '#home-done' }[k]
+    if (k === 'proj') { railSection('projects'); setView('projects'); return }
+    const sec = go && $(go)
+    if (sec && !sec.hidden) sec.scrollIntoView({ behavior: calm.matches ? 'auto' : 'smooth', block: 'start' })
+    else if (k === 'done') { railSection('recent'); setView('history') }
+  })
+  // Cursor spotlight on cards: a soft light follows the pointer (desktop only; touch has no hover).
+  empty.addEventListener('pointermove', e => {
+    if (e.pointerType !== 'mouse') return
+    const c = e.target.closest('.need, .stat, .home-rows, .quick button, .home-quiet')
+    if (!c) return
+    const r = c.getBoundingClientRect()
+    c.style.setProperty('--mx', `${e.clientX - r.left}px`); c.style.setProperty('--my', `${e.clientY - r.top}px`)
+  })
   function fill(sec, listId, nId, items, make) {
     $(sec).hidden = !items.length
     $(listId).replaceChildren(...items.map(make))
@@ -113,12 +169,18 @@
     const working = list.filter(a => a.status === 'running' || a.status === 'working' || a.status === 'starting')
     const done = list.filter(a => a.status === 'done' || (a.status === 'idle' && a.kind === 'chat' && state.sessions.get(a.ref)?.lastDone)).slice(0, 5)
     $('#home-date').textContent = new Date().toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' })
-    $('#home-hello').textContent = hello()
+    const headB = needs.length ? `${needs.length} need${needs.length > 1 ? '' : 's'} you.` : working.length ? `${working.length} working.` : 'All clear.'
+    words($('#home-hello-a'), hello() + '.', 0); words($('#home-hello-b'), headB, 2)
+    $('#home-hello').dataset.tone = needs.length ? 'need' : working.length ? 'work' : 'calm'
+    countTo('need', needs.length); countTo('work', working.length); countTo('done', done.length); countTo('proj', state.projects?.length || 0)
+    // the headline already names the most urgent thing; the line under it adds the rest
     const bits = []
-    if (needs.length) bits.push(`${needs.length} need${needs.length > 1 ? '' : 's'} you`)
-    if (working.length) bits.push(`${working.length} working`)
+    if (needs.length && working.length) bits.push(`${working.length} more working`)
+    if (needs.length) bits.push('approve right here, no need to open the session')
+    else if (working.length) bits.push(done.length ? `${done.length} finished recently` : 'it keeps going when you close this page')
     if (!bits.length && list.length) bits.push(`${list.length} session${list.length > 1 ? 's' : ''} open, all idle`)
-    $('#home-sum').textContent = bits.length ? bits.join(' · ') : 'Nothing running right now.'
+    const sum = bits.join(' · ')
+    $('#home-sum').textContent = sum ? sum[0].toUpperCase() + sum.slice(1) : 'Nothing running right now.'
     fill('#home-needs', '#home-needs-list', '#home-needs-n', needs, needCard)
     fill('#home-working', '#home-working-list', '#home-working-n', working, row)
     fill('#home-done', '#home-done-list', null, done, row)
@@ -142,7 +204,9 @@
   const boot = setInterval(() => {
     if (!state.booted || !WS.state || !document.querySelector('#stage > *, #quick > *')) return
     clearInterval(boot)
-    setTimeout(() => { if (!touched) { if (!location.hash) goHome(); else syncSpace() } renderHome() }, 150)
+    setTimeout(() => { if (!touched) { if (!location.hash) goHome(); else syncSpace() } renderHome(); requestAnimationFrame(() => body.classList.remove('hb-boot')) }, 150)
   }, 100)
+  setTimeout(() => body.classList.remove('hb-boot'), 3000) // never stay hidden if boot stalls
   window.HB = { goHome, setView, renderHome }
+  document.fonts?.ready.then(placeInd)
 })()

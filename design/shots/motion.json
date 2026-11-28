@@ -1,0 +1,26 @@
+[
+ {
+  "words": 5,
+  "wordAnim": "hf-word",
+  "shine": "hf-shine",
+  "beams": "hf-beam",
+  "scrollTimeline": true,
+  "viewTransitions": true,
+  "font": true,
+  "sections": [
+   "counter(sec, decimal-leading-zero) \" —\" Needs you",
+   "counter(sec, decimal-leading-zero) \" —\" Working",
+   "counter(sec, decimal-leading-zero) \" —\" Projects"
+  ]
+ },
+ {
+  "progressAtBottom": "matrix(1, 0, 0, 1, 0, 0)"
+ },
+ {
+  "reduced": {
+   "word": "none",
+   "beams": "none",
+   "shine": "none"
+  }
+ }
+]

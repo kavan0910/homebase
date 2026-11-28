@@ -1,0 +1,11 @@
+<!doctype html><title>probe</title><p id=o>probe</p><script>
+(async () => {
+  const out = { origin: String(self.origin) }
+  try { out.cookie = document.cookie } catch (e) { out.cookie = 'blocked' }
+  try { out.storage = String(localStorage.length) } catch (e) { out.storage = 'blocked' }
+  try { const r = await fetch('/api/sessions'); out.apiRead = 'status ' + r.status + ' ' + (await r.text()).slice(0, 40) } catch (e) { out.apiRead = 'blocked: ' + e.message }
+  try { const r = await fetch('/api/sessions', { method: 'POST', headers: { 'x-homebase': '1', 'content-type': 'application/json' }, body: '{}' , credentials: 'include' }); out.apiWrite = 'status ' + r.status } catch (e) { out.apiWrite = 'blocked: ' + e.message }
+  try { out.parentDom = String(parent.document.title) } catch (e) { out.parentDom = 'blocked' }
+  parent.postMessage({ probe: out }, '*')
+})()
+</script>

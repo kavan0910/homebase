@@ -21,6 +21,8 @@ PASS  session settings are folded away until asked for
 PASS  ⋯ opens the session settings on desktop
 PASS  terminal headers show the running command  (npm run dev | npx vitest rate-limit)
 PASS  tool steps show their outcome on the timeline  (done,done,done,done)
+PASS  file tool steps have an open-file button  (/Users/maya/Code/atlas-api/src/middleware/rateLimit.ts)
+PASS  …which opens the file viewer (not the step)
 PASS  a working session says so at the end
 PASS  terminal uses the house ink-well colour  (rgb(252, 249, 244))
 PASS  tabs sit right after the project name  (14px gap)

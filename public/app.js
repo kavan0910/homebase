@@ -217,15 +217,67 @@ async function fillDir(container, path, depth) {
   }
 }
 
+/* File viewer: renders what it can (HTML pages, images, PDF, video, audio, Markdown), shows everything else as text.
+   Raw bytes come from /files/<path>, which the server sandboxes (see serveFile in server/start.mjs). */
+const VIEW_AS = { html: 'page', htm: 'page', pdf: 'pdf', png: 'img', jpg: 'img', jpeg: 'img', gif: 'img', webp: 'img', avif: 'img', svg: 'img', ico: 'img', mp4: 'video', webm: 'video', mov: 'video', mp3: 'audio', wav: 'audio', m4a: 'audio', md: 'md', markdown: 'md' }
+const fileUrl = p => '/files' + (p.startsWith('~/') ? '/' + p : p).split('/').map(encodeURIComponent).join('/')
 async function viewFile(path) {
+  const kind = VIEW_AS[(path.match(/\.([A-Za-z0-9]+)$/)?.[1] || '').toLowerCase()]
+  const stage = $('#viewer-stage'), pre = $('#viewer-body')
   $('#viewer-path').textContent = shortPath(path)
-  $('#viewer-body').textContent = 'Loading…'
+  $('#viewer-path').title = path
+  $('#viewer-dl').href = fileUrl(path)
+  $('#viewer-dl').setAttribute('download', path.split('/').pop())
+  stage.replaceChildren(); stage.hidden = true
+  pre.hidden = false; pre.textContent = 'Loading…'
   openSheet('viewer')
   try {
+    if (kind) {
+      // check first so a missing file or a path outside the workspace shows a readable message, not a broken frame
+      const r = await fetch(fileUrl(path), { headers: { 'x-homebase': '1' } })
+      if (!r.ok) { let msg = await r.text(); try { msg = JSON.parse(msg).error || msg } catch {} ; throw new Error(r.status === 403 ? `${shortPath(path)} is outside the folders Homebase can open.` : r.status === 404 ? `${shortPath(path)} doesn't exist (anymore).` : msg) }
+      const url = fileUrl(path)
+      let el
+      if (kind === 'md') { r.text().then(t => { el.innerHTML = window.renderMarkdown(t); linkPaths(el, path) }); el = h('div', { class: 'md-view msg assistant' }) }
+      else { r.body?.cancel(); el = kind === 'page' ? h('iframe', { src: url, title: shortPath(path), sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-forms', referrerpolicy: 'no-referrer' })
+        : kind === 'pdf' ? h('iframe', { src: url, title: shortPath(path) })
+        : kind === 'img' ? h('img', { src: url, alt: shortPath(path) })
+        : h(kind, { src: url, controls: true, playsinline: true }) }
+      stage.append(el); stage.dataset.kind = kind; stage.hidden = false; pre.hidden = true
+      return
+    }
     const f = await api('/api/file?path=' + encodeURIComponent(path))
-    $('#viewer-body').textContent = f.binary ? `Binary file (${f.size.toLocaleString()} bytes), not shown.` : f.text + (f.truncated ? '\n\n… file continues (showing the first 512 KB)' : '')
-  } catch (e) { $('#viewer-body').textContent = e.message }
+    pre.textContent = f.binary ? `Binary file (${f.size.toLocaleString()} bytes), not shown. Use download.` : f.text + (f.truncated ? '\n\n… file continues (showing the first 512 KB)' : '')
+  } catch (e) { pre.hidden = false; stage.hidden = true; pre.textContent = e.message === 'outside the workspace' ? `${shortPath(path)} is outside the folders Homebase can open.` : e.message === 'not found' ? `${shortPath(path)} doesn't exist (anymore).` : e.message }
 }
+$('#viewer-full').addEventListener('click', e => {
+  const on = $('#viewer').classList.toggle('full')
+  e.currentTarget.setAttribute('aria-pressed', String(on))
+})
+
+/* File paths Claude mentions become tappable and open in the viewer (absolute or ~/ paths that end in a file name).
+   Relative paths are resolved against `base` (a file's folder, e.g. links inside a Markdown file). */
+const PATH_RE = /(~|\/(?:Users|Volumes|private|tmp|var|opt|home|srv|mnt))\/[^\s`'"“”‘’<>()\[\]{}|]*[^\s`'"“”‘’<>()\[\]{}|.,:;!?]/g
+function linkPaths(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest('a, button, pre, .path-link') ? NodeFilter.FILTER_REJECT : PATH_RE.test(n.data) ? (PATH_RE.lastIndex = 0, NodeFilter.FILTER_ACCEPT) : NodeFilter.FILTER_REJECT })
+  const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode)
+  for (const n of nodes) {
+    const frag = document.createDocumentFragment(); let last = 0
+    for (const m of n.data.matchAll(PATH_RE)) {
+      if (!/\/[^/]*\.[A-Za-z0-9]{1,8}$/.test(m[0])) continue // files only, not folders
+      frag.append(n.data.slice(last, m.index), h('button', { class: 'path-link', type: 'button', 'data-path': m[0], title: 'Open ' + m[0] }, m[0]))
+      last = m.index + m[0].length
+    }
+    if (!last) continue
+    frag.append(n.data.slice(last)); n.replaceWith(frag)
+  }
+}
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-path]')
+  if (!t) return
+  e.preventDefault(); e.stopPropagation()
+  viewFile(t.dataset.path)
+}, true)
 
 /* ================= sheets ================= */
 function openSheet(id) { $('#' + id).hidden = false; closeRail() }
@@ -453,7 +505,8 @@ function toolCard(s, block, parentId) {
   const el = h('details', { class: 'tool' + (isAgent ? ' agent' : ''), open: isAgent || block.name === 'TodoWrite' ? true : null },
     h('summary', {}, icon(TOOL_ICONS[block.name] || 'tool', 'tool-icon'),
       h('span', { class: 'tool-name' }, isAgent ? 'Agent' : block.name),
-      h('span', { class: 'tool-sum' }, toolSummary(block.name, block.input))),
+      h('span', { class: 'tool-sum' }, toolSummary(block.name, block.input)),
+      block.input?.file_path || block.input?.notebook_path ? h('button', { class: 'tool-open', type: 'button', 'data-path': block.input.file_path || block.input.notebook_path, 'aria-label': 'Open file', title: 'Open file' }, icon('file')) : null),
     h('div', { class: 'tool-body' }))
   const body = $('.tool-body', el)
   if (block.name === 'TodoWrite') body.append(renderTodos(block.input))
@@ -501,7 +554,7 @@ function metaCard(s, text, origin) {
     body = t
   }
   const content = h('div', { class: md ? 'meta-body msg assistant' : 'meta-body pre' })
-  if (md) content.innerHTML = window.renderMarkdown(body)
+  if (md) { content.innerHTML = window.renderMarkdown(body); linkPaths(content) }
   else content.textContent = body
   append(s, h('details', { class: 'meta-card' }, h('summary', {}, icon(md ? 'bot' : 'spark'), h('span', {}, title)), content))
 }
@@ -533,6 +586,7 @@ function assistantText(s, text, parentId) {
   if (!text.trim()) return
   const el = h('div', { class: 'msg assistant' + (parentId ? ' nested' : '') })
   el.innerHTML = window.renderMarkdown(text)
+  linkPaths(el)
   put(s, el, parentId)
 }
 
@@ -563,7 +617,7 @@ function handleEvent(s, ev) {
       s.liveThinking?.remove(); s.liveThinking = null
       if (!s.live) { s.live = h('div', { class: 'msg assistant live' }); s.liveText = ''; append(s, s.live) }
       s.liveText += ev.text
-      s.live.innerHTML = window.renderMarkdown(s.liveText)
+      s.live.innerHTML = window.renderMarkdown(s.liveText); linkPaths(s.live)
       scrollToBottom(s)
       if (s.activity !== 'Writing a reply') { s.activity = 'Writing a reply'; renderLanes(); renderPhonebar() }
       return

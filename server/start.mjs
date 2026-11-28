@@ -1,6 +1,6 @@
 import http from 'node:http'
 import { readFile, readdir, stat, realpath, open } from 'node:fs/promises'
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, createReadStream } from 'node:fs'
 import { join, resolve, extname, sep, dirname } from 'node:path'
 import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
@@ -105,6 +105,34 @@ async function serveStatic(req, res, pathname) {
   } catch {
     send(res, 404, 'not found')
   }
+}
+
+/* Raw files from the workspace, so the viewer can show HTML pages, images, PDFs and video (e.g. a report Claude wrote).
+   Same rules as /api/file: inside the workspace roots only, and only when Homebase is unlocked.
+   Everything except PDFs is served with a CSP sandbox: an HTML file runs in an opaque origin, so its scripts work
+   but it can't read Homebase's cookies or call its API. (Chrome refuses to show PDFs in sandboxed frames; a PDF can't script us.) */
+const FILE_TYPES = {
+  ...TYPES, '.htm': 'text/html; charset=utf-8', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.avif': 'image/avif', '.ico': 'image/x-icon',
+  '.pdf': 'application/pdf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.mov': 'video/quicktime', '.mp3': 'audio/mpeg', '.wav': 'audio/wav', '.m4a': 'audio/mp4',
+  '.json': 'application/json; charset=utf-8', '.txt': 'text/plain; charset=utf-8', '.md': 'text/plain; charset=utf-8', '.csv': 'text/plain; charset=utf-8', '.log': 'text/plain; charset=utf-8',
+  '.woff': 'font/woff', '.ttf': 'font/ttf', '.otf': 'font/otf', '.mjs': 'text/javascript; charset=utf-8',
+}
+const FILE_SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-forms; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'self'"
+async function serveFile(req, res, url) {
+  if (!lock.allows(req)) return send(res, 401, 'locked')
+  let p
+  try { p = decodeURIComponent(url.pathname.slice('/files'.length)) } catch { return send(res, 400, 'bad path') }
+  if (p.startsWith('/~/')) p = p.slice(1)
+  const file = await insideRoots(p)
+  const st = await stat(file)
+  if (!st.isFile()) throw httpErr(400, 'not a file')
+  const type = FILE_TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream'
+  res.writeHead(200, {
+    'content-type': type, 'content-length': st.size, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+    'content-security-policy': type === 'application/pdf' ? "frame-ancestors 'self'" : FILE_SANDBOX,
+    ...(type === 'application/octet-stream' ? { 'content-disposition': 'attachment' } : {}),
+  })
+  createReadStream(file).pipe(res)
 }
 
 async function listProjects() {
@@ -350,6 +378,7 @@ const server = http.createServer(async (req, res) => {
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url)
     if (req.method !== 'GET') return send(res, 405, 'method not allowed')
+    if (url.pathname.startsWith('/files/')) return await serveFile(req, res, url)
     return await serveStatic(req, res, url.pathname)
   } catch (e) {
     const status = e.status ?? 500

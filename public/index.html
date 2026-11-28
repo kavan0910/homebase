@@ -157,8 +157,13 @@
     <div class="sheet wide">
       <div class="sheet-head">
         <span id="viewer-path" class="path"></span>
-        <button class="icon-btn" data-close="viewer" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        <span class="viewer-actions">
+          <a class="icon-btn" id="viewer-dl" download aria-label="Download" title="Download"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11M7 10l5 5 5-5M5 20h14"/></svg></a>
+          <button class="icon-btn" id="viewer-full" aria-label="Full screen" aria-pressed="false" title="Full screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+          <button class="icon-btn" data-close="viewer" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+        </span>
       </div>
+      <div id="viewer-stage" class="viewer-stage" hidden></div>
       <pre id="viewer-body" class="code-view"></pre>
     </div>
   </div>

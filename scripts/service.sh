@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Run Homebase in the background (starts at login, restarts if it stops) and share it on your tailnet.
-# It runs inside a tmux session on its own tmux server (socket "claude-web") because tmux already has Full Disk Access
+# It runs inside a tmux session on its own tmux server (socket "homebase") because tmux already has Full Disk Access
 # for the iMessage bridge; a bare launchd job would block on macOS's Documents-folder privacy prompt.
 # launchd keeps a small supervisor alive (kept outside ~/Documents for the same reason) that recreates the tmux
 # session if it ever disappears, e.g. after a reboot or `tmux kill-server`.
@@ -10,13 +10,15 @@
 #   scripts/service.sh status      show whether it's running and the URL
 set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
-LABEL=com.claudeweb.server
+LABEL=com.homebase.server
+LEGACY_LABEL=com.claudeweb.server   # pre-rename install (Claude Web), cleaned up by install/uninstall
 PLIST="$HOME/Library/LaunchAgents/$LABEL.plist"
 PORT=$(grep -E '^PORT=' "$APP_DIR/.env.local" 2>/dev/null | cut -d= -f2 || true); PORT=${PORT:-4180}
 HTTPS_PORT=${HTTPS_PORT:-8443}
 NODE=$(command -v node)
 TMUX_BIN=$(command -v tmux)
-SUP_DIR="$HOME/Library/Application Support/claude-web"
+SUP_DIR="$HOME/Library/Application Support/homebase"
+LEGACY_SUP_DIR="$HOME/Library/Application Support/claude-web"
 SUP="$SUP_DIR/supervise.sh"
 TS=$(command -v tailscale || echo /Applications/Tailscale.app/Contents/MacOS/Tailscale)
 
@@ -26,7 +28,7 @@ case "${1:-status}" in
     cat > "$SUP" <<EOF
 #!/bin/zsh
 while true; do
-  "$TMUX_BIN" -L claude-web has-session -t claude-web 2>/dev/null || "$TMUX_BIN" -L claude-web new-session -d -s claude-web "$APP_DIR/scripts/run-loop.sh"
+  "$TMUX_BIN" -L homebase has-session -t homebase 2>/dev/null || "$TMUX_BIN" -L homebase new-session -d -s homebase "$APP_DIR/scripts/run-loop.sh"
   sleep 15
 done
 EOF
@@ -42,14 +44,19 @@ EOF
   <key>WorkingDirectory</key><string>$SUP_DIR</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>/tmp/claude-web-launchd.log</string>
-  <key>StandardErrorPath</key><string>/tmp/claude-web-launchd.log</string>
+  <key>StandardOutPath</key><string>/tmp/homebase-launchd.log</string>
+  <key>StandardErrorPath</key><string>/tmp/homebase-launchd.log</string>
   <key>ProcessType</key><string>Interactive</string>
 </dict>
 </plist>
 EOF
+    # remove the pre-rename (Claude Web) install if it is still around
+    launchctl bootout "gui/$(id -u)/$LEGACY_LABEL" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/$LEGACY_LABEL.plist"
+    "$TMUX_BIN" -L claude-web kill-server 2>/dev/null || true
+    rm -rf "$LEGACY_SUP_DIR"
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-    "$TMUX_BIN" -L claude-web kill-session -t claude-web 2>/dev/null || true
+    "$TMUX_BIN" -L homebase kill-session -t homebase 2>/dev/null || true
     launchctl bootstrap "gui/$(id -u)" "$PLIST"
     sleep 2
     "$TS" serve --bg --https="$HTTPS_PORT" "http://127.0.0.1:$PORT"
@@ -57,9 +64,14 @@ EOF
     ;;
   uninstall)
     "$TS" serve --https="$HTTPS_PORT" off 2>/dev/null || true
+    # remove the pre-rename (Claude Web) install if it is still around
+    launchctl bootout "gui/$(id -u)/$LEGACY_LABEL" 2>/dev/null || true
+    rm -f "$HOME/Library/LaunchAgents/$LEGACY_LABEL.plist"
+    "$TMUX_BIN" -L claude-web kill-server 2>/dev/null || true
+    rm -rf "$LEGACY_SUP_DIR"
     launchctl bootout "gui/$(id -u)/$LABEL" 2>/dev/null || true
-    "$TMUX_BIN" -L claude-web kill-session -t claude-web 2>/dev/null || true
-    rm -f "$PLIST"
+    "$TMUX_BIN" -L homebase kill-session -t homebase 2>/dev/null || true
+    rm -f "$PLIST" "$SUP"
     echo "Removed."
     ;;
   restart)

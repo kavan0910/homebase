@@ -113,7 +113,7 @@ const WS = (() => {
         const sts = panesOf(t.root).map(paneStatus)
         const st = sts.sort((a, b) => (ORDER[a] ?? 5) - (ORDER[b] ?? 5))[0] || 'idle'
         const el = h('div', { class: 'tab' + (t.id === sp.activeTab ? ' active' : ''), role: 'tab', 'data-status': st, 'aria-selected': String(t.id === sp.activeTab) },
-          h('button', { class: 'tab-main', onclick: () => { sp.activeTab = t.id; save(); render() }, ondblclick: () => renameTab(t) }, h('span', { class: 'status-dot' }), h('span', { class: 'tab-name' }, t.name)),
+          h('button', { class: 'tab-main', title: STATUS_TEXT[st] ? `${t.name} · ${STATUS_TEXT[st]}` : t.name, onclick: () => { sp.activeTab = t.id; save(); render() }, ondblclick: () => renameTab(t) }, h('span', { class: 'status-dot', role: 'img', 'aria-label': STATUS_TEXT[st] || st }), h('span', { class: 'tab-name' }, t.name)),
           h('button', { class: 'tab-x', 'aria-label': `Close ${t.name}`, onclick: () => closeTab(sp, t) }, icon('x')))
         bar.append(el)
       }
@@ -123,7 +123,10 @@ const WS = (() => {
     $('.pt-name').textContent = fp ? paneTitle(fp) : sp ? sp.name : 'Homebase'
     const waitingElsewhere = agents().filter(a => a.status === 'waiting' && !(fp && a.kind === fp.kind && a.ref === fp.ref)).length
     const st = $('.pt-status')
-    st.textContent = fp ? (STATUS_TEXT[paneStatus(fp)] || '') + (waitingElsewhere ? `, ${waitingElsewhere} other${waitingElsewhere > 1 ? 's' : ''} need you` : '') : waitingElsewhere ? `${waitingElsewhere} need you` : ''
+    const parts = []
+    if (fp && STATUS_TEXT[paneStatus(fp)]) parts.push(STATUS_TEXT[paneStatus(fp)])
+    if (waitingElsewhere) parts.push(`${waitingElsewhere} ${fp ? 'other' + (waitingElsewhere > 1 ? 's' : '') : ''} need${waitingElsewhere > 1 || !fp ? '' : 's'} you`.replace(/\s+/g, ' '))
+    st.textContent = parts.join(' · ')
     st.dataset.status = (fp && paneStatus(fp) === 'waiting') || waitingElsewhere ? 'waiting' : ''
     renderInbox()
   }
@@ -190,6 +193,7 @@ const WS = (() => {
         : h('span', { class: 'pane-title', title: p.cwd ? shortPath(p.cwd) : '' }, paneTitle(p)),
       h('span', { class: 'pane-status' }, p.kind === 'diff' ? '' : STATUS_TEXT[st] || ''),
       h('span', { class: 'pane-tools' },
+        p.kind === 'chat' ? h('button', { class: 'icon-btn sm pane-more', title: 'Session settings', 'aria-label': 'Session settings', 'aria-expanded': 'false', onclick: e => { const pane = e.currentTarget.closest('.pane'); const on = pane.classList.toggle('tools-open'); e.currentTarget.setAttribute('aria-expanded', String(on)) } }, moreIcon()) : null,
         h('button', { class: 'icon-btn sm', title: 'Split right', 'aria-label': 'Split right', onclick: () => openChooser({ cwd: p.cwd || space()?.cwd, split: { pane: p.id, dir: 'h' } }) }, splitIcon('h')),
         h('button', { class: 'icon-btn sm', title: 'Split down', 'aria-label': 'Split down', onclick: () => openChooser({ cwd: p.cwd || space()?.cwd, split: { pane: p.id, dir: 'v' } }) }, splitIcon('v')),
         panes.length > 1 && !isPhone() ? h('button', { class: 'icon-btn sm', title: W.zoom === p.id ? 'Restore' : 'Zoom', 'aria-label': 'Zoom pane', onclick: () => { W.zoom = W.zoom === p.id ? null : p.id; render() } }, zoomIcon(W.zoom === p.id)) : null,
@@ -209,6 +213,11 @@ const WS = (() => {
     const r = document.createElementNS(s.namespaceURI, 'rect'); r.setAttribute('x', '4'); r.setAttribute('y', '5'); r.setAttribute('width', '16'); r.setAttribute('height', '14'); r.setAttribute('rx', '2')
     const l = document.createElementNS(s.namespaceURI, 'path'); l.setAttribute('d', dir === 'h' ? 'M12 5v14' : 'M4 12h16')
     s.append(r, l); return s
+  }
+  function moreIcon() {
+    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true')
+    for (const x of [6, 12, 18]) { const c = document.createElementNS(s.namespaceURI, 'circle'); c.setAttribute('cx', String(x)); c.setAttribute('cy', '12'); c.setAttribute('r', '1.4'); s.append(c) }
+    return s
   }
   function zoomIcon(on) {
     const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); s.setAttribute('viewBox', '0 0 24 24'); s.setAttribute('aria-hidden', 'true')
@@ -746,7 +755,7 @@ const WS = (() => {
   new MutationObserver(() => { for (const m of W.mounts.values()) m.term.options.theme = termTheme() }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
   window.addEventListener('resize', () => requestAnimationFrame(fitAll))
 
-  return { init, render, renderInbox, renderChrome, revealChat, reveal, placeChat, removeRef, noteSdkId, openSpace, openChooser, openPalette, newWorktree, state: W }
+  return { init, render, renderInbox, renderChrome, agents, STATUS_TEXT, revealChat, reveal, placeChat, removeRef, noteSdkId, openSpace, openChooser, openPalette, newWorktree, state: W }
 })()
 window.WS = WS
 

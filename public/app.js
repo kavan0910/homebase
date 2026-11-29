@@ -981,6 +981,7 @@ async function openAdmin() {
       canPasskey ? null : h('p', {}, 'Open Homebase from its Tailscale address (https) to add a device. It can’t be done from localhost.'),
       h('div', { class: 'row' }, addBtn, a.enabled && !ls.local ? h('button', { class: 'btn', onclick: async () => { await api('/api/lock/lock', { method: 'POST' }); location.reload() } }, 'Lock now') : null),
       msg),
+    wifiSection(a.wifi, a.wifiDevice),
     h('section', { class: 'adm' },
       h('h3', {}, 'Sessions'),
       h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, `${state.sessions.size} running`), h('small', {}, 'Ending a session stops Claude. You can continue it later from Recent.')),
@@ -992,6 +993,30 @@ async function openAdmin() {
         h('dt', {}, 'Allowed accounts'), h('dd', {}, a.allowedUsers || 'Anyone on your tailnet'),
         h('dt', {}, 'Project folders'), h('dd', {}, a.roots.map(shortPath).join(', ')))),
   )
+}
+/* Wi-Fi access (server/lan.mjs): plain HTTP on the local network, paired with an access code shown only here. */
+function wifiSection(w, onWifi) {
+  if (!w) return null
+  if (onWifi) return h('section', { class: 'adm' }, h('h3', {}, 'Wi-Fi access'), h('p', {}, 'You are connected over Wi-Fi. Change Wi-Fi and lock settings from your Mac or over Tailscale.'))
+  const msg = h('p', { class: 'help', hidden: true })
+  const toggle = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Allow Wi-Fi access', checked: w.enabled ? true : null })
+  toggle.addEventListener('change', async () => {
+    try { await api('/api/admin/wifi', { method: 'POST', body: { enabled: toggle.checked } }); openAdmin() }
+    catch (e) { toggle.checked = !toggle.checked; msg.textContent = e.message; msg.hidden = false }
+  })
+  const code = h('code', { class: 'wifi-code', 'data-hidden': 'true' }, w.code || '')
+  const reveal = h('button', { class: 'btn small', onclick: () => { const hid = code.dataset.hidden === 'true'; code.dataset.hidden = String(!hid); reveal.textContent = hid ? 'Hide' : 'Show' } }, 'Show')
+  return h('section', { class: 'adm' },
+    h('h3', {}, 'Wi-Fi access'),
+    h('p', {}, 'Open Homebase from a phone or computer on the same Wi-Fi without Tailscale. Each device is paired once with the code below.'),
+    h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, 'Allow Wi-Fi access'), h('small', {}, w.enabled ? `On, port ${w.port}` : 'Off')), h('label', { class: 'switch' }, toggle, h('span'))),
+    w.enabled ? h('div', { class: 'wifi-box' },
+      h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, 'Open on your phone'), ...w.urls.map(u => h('small', { class: 'wifi-url' }, u)))),
+      h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, 'Access code'), code), reveal),
+      h('div', { class: 'devices' }, w.devices.length ? w.devices.map(d => h('div', { class: 'device' }, h('div', {}, h('b', {}, d.name), h('small', {}, `Paired ${ago(d.addedAt)} from ${d.ip?.replace(/^::ffff:/, '')}${d.lastSeenAt ? `, last seen ${ago(d.lastSeenAt)}` : ''}`)))) : h('p', {}, 'No devices paired yet.')),
+      h('div', { class: 'row' }, h('button', { class: 'btn danger', onclick: async () => { if (!confirm('Make a new code and forget every paired Wi-Fi device?')) return; await api('/api/admin/wifi', { method: 'POST', body: { rotate: true } }); openAdmin() } }, 'New code, forget devices')),
+      h('p', { class: 'help' }, 'Wi-Fi access is not encrypted: someone on the same network could capture it. Use it on Wi-Fi you trust; Tailscale stays the secure way in, and voice input only works there (browsers allow the microphone on HTTPS only).')) : null,
+    msg)
 }
 $('#open-admin').addEventListener('click', openAdmin)
 $('#open-admin-phone').addEventListener('click', openAdmin)

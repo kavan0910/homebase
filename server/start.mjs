@@ -8,6 +8,7 @@ import { checkAccess, checkMutation } from './access.mjs'
 import { SessionManager, sessionTranscript } from './sessions.mjs'
 import { transcribe } from './voice.mjs'
 import { Lock } from './lock.mjs'
+import { Lan, pairPage } from './lan.mjs'
 import { TerminalManager, availablePrograms } from './terminals.mjs'
 import { WebSocketServer } from 'ws'
 import * as Git from './git.mjs'
@@ -31,6 +32,9 @@ const ROOTS = (process.env.WORKSPACE_ROOTS || '~/Documents/Code')
 
 const manager = new SessionManager()
 const lock = new Lock(join(APP_DIR, 'data'))
+const lan = new Lan(join(APP_DIR, 'data'))
+// A paired Wi-Fi device has already proven itself with the access code (Face ID needs HTTPS, which Wi-Fi access doesn't have).
+const unlocked = req => req.wifi === true || lock.allows(req)
 const terminals = new TerminalManager()
 const LAYOUT_FILE = join(APP_DIR, 'data', 'layout.json')
 // Remember which Claude Code sessions were started from this app, so "Recent" can show them first.
@@ -119,7 +123,7 @@ const FILE_TYPES = {
 }
 const FILE_SANDBOX = "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads allow-modals allow-forms; default-src * data: blob: 'unsafe-inline' 'unsafe-eval'; frame-ancestors 'self'"
 async function serveFile(req, res, url) {
-  if (!lock.allows(req)) return send(res, 401, 'locked')
+  if (!unlocked(req)) return send(res, 401, 'locked')
   let p
   try { p = decodeURIComponent(url.pathname.slice('/files'.length)) } catch { return send(res, 400, 'bad path') }
   if (p.startsWith('/~/')) p = p.slice(1)
@@ -191,7 +195,7 @@ async function api(req, res, url) {
 
   // ---- Face ID / Touch ID lock: these work while locked ----
   if (pathname === '/api/lock/status' && method === 'GET') {
-    return send(res, 200, { enabled: lock.state.enabled, unlocked: lock.allows(req), local: req.who === 'local', who: req.who, deviceIds: lock.state.credentials.map(c => c.id) })
+    return send(res, 200, { enabled: lock.state.enabled, unlocked: unlocked(req), local: req.who === 'local', who: req.who, deviceIds: lock.state.credentials.map(c => c.id) })
   }
   if (pathname === '/api/lock/challenge' && method === 'POST') return send(res, 200, { challenge: lock.challenge() })
   if (pathname === '/api/lock/unlock' && method === 'POST') {
@@ -199,11 +203,20 @@ async function api(req, res, url) {
     return send(res, 200, { ok: true }, { 'set-cookie': lock.cookieFor() })
   }
   if (pathname === '/api/lock/lock' && method === 'POST') return send(res, 200, { ok: true }, { 'set-cookie': lock.clearCookie() })
-  if (!lock.allows(req)) return send(res, 401, { error: 'locked', locked: true })
+  if (!unlocked(req)) return send(res, 401, { error: 'locked', locked: true })
+  // Wi-Fi devices can use Homebase but not change its security settings (lock, devices, Wi-Fi access itself).
+  if (req.wifi && pathname.startsWith('/api/admin') && method !== 'GET') throw httpErr(403, 'Change settings from your Mac or over Tailscale.')
+  if (pathname === '/api/admin/wifi' && method === 'POST') {
+    const b = await readJson(req)
+    if (b.rotate) lan.rotate()
+    if (b.enabled !== undefined) lan.setEnabled(b.enabled)
+    await syncLan()
+    return send(res, 200, lan.publicState(true))
+  }
 
   // ---- admin ----
   if (pathname === '/api/admin' && method === 'GET') {
-    return send(res, 200, { ...lock.publicState(), who: req.who, roots: ROOTS, sessions: manager.list().length, allowedUsers: process.env.TAILSCALE_ALLOWED_USERS || '' })
+    return send(res, 200, { ...lock.publicState(), who: req.who, wifiDevice: Boolean(req.wifi), roots: ROOTS, sessions: manager.list().length, allowedUsers: process.env.TAILSCALE_ALLOWED_USERS || '', wifi: lan.publicState(!req.wifi) })
   }
   if (pathname === '/api/admin/devices' && method === 'POST') {
     try { lock.register(req, await readJson(req)) } catch (e) { throw httpErr(400, e.message) }
@@ -370,10 +383,7 @@ async function api(req, res, url) {
   throw httpErr(404, 'unknown endpoint')
 }
 
-const server = http.createServer(async (req, res) => {
-  const access = checkAccess(req)
-  if (!access.ok) return send(res, 403, access.reason)
-  req.who = access.who
+async function handle(req, res) {
   const url = new URL(req.url ?? '/', 'http://localhost')
   try {
     if (url.pathname.startsWith('/api/')) return await api(req, res, url)
@@ -385,26 +395,69 @@ const server = http.createServer(async (req, res) => {
     if (status === 500) console.error(e)
     if (!res.headersSent) send(res, status, { error: e.message ?? String(e) })
   }
+}
+
+// Main entrance: this Mac (localhost) and Tailscale Serve. Listens on 127.0.0.1 only.
+const server = http.createServer((req, res) => {
+  const access = checkAccess(req)
+  if (!access.ok) return send(res, 403, access.reason)
+  req.who = access.who
+  return handle(req, res)
 })
+
+// Wi-Fi entrance (opt-in, see server/lan.mjs): its own port on the local network; requests are never "local".
+const PAIR_HEADERS = { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer',
+  'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" }
+const lanServer = http.createServer(async (req, res) => {
+  if (!lan.state.enabled) return send(res, 404, 'not found')
+  const url = new URL(req.url ?? '/', 'http://localhost')
+  if (url.pathname === '/wifi/pair' && req.method === 'POST') {
+    let body = ''
+    for await (const c of req) { body += c; if (body.length > 2000) return send(res, 413, 'too long') }
+    const r = lan.pair(req.socket.remoteAddress, new URLSearchParams(body).get('code'), req.headers['user-agent'])
+    if (r.cookie) { res.writeHead(303, { location: '/', 'set-cookie': r.cookie, 'cache-control': 'no-store' }); return res.end() }
+    res.writeHead(r.wait ? 429 : 401, PAIR_HEADERS); return res.end(pairPage(r.error))
+  }
+  const dev = lan.deviceFor(req)
+  if (!dev) {
+    if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/files/')) return send(res, 401, { error: 'Pair this device first.' })
+    res.writeHead(200, PAIR_HEADERS); return res.end(pairPage())
+  }
+  req.who = `${dev.name} on Wi-Fi`
+  req.wifi = true
+  return handle(req, res)
+})
+async function syncLan() {
+  if (lan.state.enabled && !lanServer.listening) {
+    await new Promise(ok => { lanServer.once('error', e => { console.error('Wi-Fi access could not start:', e.message); ok() }); lanServer.listen(lan.state.port, '0.0.0.0', ok) })
+    if (lanServer.listening) console.log(`Wi-Fi access on ${lan.urls().join(', ')}`)
+  } else if (!lan.state.enabled && lanServer.listening) {
+    await new Promise(ok => { lanServer.close(() => ok()); lanServer.closeAllConnections() })
+    console.log('Wi-Fi access off')
+  }
+}
 
 // Terminal I/O over WebSocket: same access rules as everything else, plus a same-origin check.
 const wss = new WebSocketServer({ noServer: true, maxPayload: 1_000_000 })
-server.on('upgrade', (req, socket, head) => {
-  const deny = code => { socket.write(`HTTP/1.1 ${code} Forbidden\r\n\r\n`); socket.destroy() }
-  const access = checkAccess(req)
-  if (!access.ok) return deny(403)
-  req.who = access.who
-  if (!lock.allows(req)) return deny(401)
-  try { if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return deny(403) } catch { return deny(403) }
-  const m = (req.url || '').match(/^\/ws\/terminal\/([0-9a-f-]{36})$/)
-  const t = m && terminals.get(m[1])
-  if (!t) return deny(404)
-  wss.handleUpgrade(req, socket, head, ws => t.attach(ws))
-})
+function upgrade(identify) {
+  return (req, socket, head) => {
+    const deny = code => { socket.write(`HTTP/1.1 ${code} Forbidden\r\n\r\n`); socket.destroy() }
+    if (!identify(req)) return deny(403)
+    if (!unlocked(req)) return deny(401)
+    try { if (req.headers.origin && new URL(req.headers.origin).host !== req.headers.host) return deny(403) } catch { return deny(403) }
+    const m = (req.url || '').match(/^\/ws\/terminal\/([0-9a-f-]{36})$/)
+    const t = m && terminals.get(m[1])
+    if (!t) return deny(404)
+    wss.handleUpgrade(req, socket, head, ws => t.attach(ws))
+  }
+}
+server.on('upgrade', upgrade(req => { const a = checkAccess(req); if (!a.ok) return false; req.who = a.who; return true }))
+lanServer.on('upgrade', upgrade(req => { const d = lan.state.enabled && lan.deviceFor(req); if (!d) return false; req.who = `${d.name} on Wi-Fi`; req.wifi = true; return true }))
 
 server.listen(PORT, '127.0.0.1', () => {
   console.log(`Homebase running at http://localhost:${PORT}`)
   console.log(`Workspace roots: ${ROOTS.join(', ')}`)
+  syncLan()
 })
 
 const shutdown = () => { for (const s of manager.list()) manager.close(s.id); terminals.closeAll(); process.exit(0) }

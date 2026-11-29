@@ -82,6 +82,10 @@ EOF
     if curl -fsS "http://127.0.0.1:$PORT/api/meta" >/dev/null 2>&1; then echo "Server:  running on 127.0.0.1:$PORT"; else echo "Server:  not running"; fi
     DNS=$("$TS" status --json 2>/dev/null | grep -m1 '"DNSName"' | sed -E 's/.*"DNSName": *"([^"]*)\.?".*/\1/' | sed 's/\.$//')
     [ -n "$DNS" ] && echo "Open:    https://$DNS:$HTTPS_PORT  (tailnet only)"
+    if [ -f "$APP_DIR/data/lan.json" ] && grep -q '"enabled": true' "$APP_DIR/data/lan.json"; then
+      LANPORT=$(grep -m1 '"port"' "$APP_DIR/data/lan.json" | grep -o '[0-9]*'); IP=$(ipconfig getifaddr en0 2>/dev/null)
+      echo "Wi-Fi:   http://${IP:-THIS-MAC-IP}:$LANPORT  (pair with the code in Settings → Wi-Fi access)"
+    else echo "Wi-Fi:   off (turn on in Settings → Wi-Fi access)"; fi
     ;;
   *) echo "usage: $0 install|uninstall|restart|status"; exit 1 ;;
 esac

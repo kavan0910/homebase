@@ -1,0 +1,36 @@
+// Phone-size browser run of Wi-Fi pairing against the test server (PORT=4188, Wi-Fi port 4181).
+import { createRequire } from 'node:module'
+import { homedir } from 'node:os'
+import { execSync } from 'node:child_process'
+const require = createRequire(`${homedir()}/Documents/Code/homebase-promo/package.json`)
+const { chromium } = require('playwright-core')
+const IP = execSync('ipconfig getifaddr en0').toString().trim(), W = `http://${IP}:4181`, L = 'http://127.0.0.1:4188'
+const H = { 'x-homebase': '1', 'content-type': 'application/json' }
+const res = []; const check = (n, ok, x = '') => res.push(`${ok ? 'PASS' : 'FAIL'}  ${n}${x ? '  (' + x + ')' : ''}`)
+const st = await (await fetch(L + '/api/admin/wifi', { method: 'POST', headers: H, body: '{"enabled":true}' })).json()
+const b = await chromium.launch({ executablePath: `${homedir()}/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell` })
+const ctx = await b.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 19_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/19.0 Mobile/15E148 Safari/604.1' })
+await ctx.addInitScript(() => localStorage.setItem('cw-theme', 'dark'))
+const p = await ctx.newPage()
+await p.goto(W + '/'); await p.waitForTimeout(500)
+check('phone sees the pairing screen first', await p.locator('h1', { hasText: 'Pair this device' }).isVisible())
+await p.screenshot({ path: 'design/shots/wifi-pair.png' })
+await p.fill('#code', 'nope-nope'); await p.click('button[type=submit]'); await p.waitForTimeout(400)
+check('a wrong code explains where to find the right one', (await p.locator('.err').textContent()).includes('Settings'))
+await p.fill('#code', st.code.toLowerCase()); await p.click('button[type=submit]'); await p.waitForTimeout(3000)
+check('the right code opens Homebase', await p.locator('#home-hello').isVisible() && await p.locator('#nav').isVisible())
+await p.screenshot({ path: 'design/shots/wifi-home.png' })
+await p.evaluate(() => openAdmin()); await p.waitForTimeout(800)
+check('on the phone, Wi-Fi settings are read-only', (await p.locator('#admin-body').textContent()).includes('Change Wi-Fi and lock settings from your Mac'))
+await ctx.close()
+const mac = await (await b.newContext({ viewport: { width: 1280, height: 900 } })).newPage()
+await mac.addInitScript(() => localStorage.setItem('cw-theme', 'dark'))
+await mac.goto(L + '/'); await mac.waitForTimeout(2000); await mac.evaluate(() => openAdmin()); await mac.waitForTimeout(800)
+await mac.locator('.wifi-box').scrollIntoViewIfNeeded()
+const txt = await mac.locator('#admin-body').textContent()
+check('on the Mac, Settings shows the address, code and the paired iPhone', txt.includes(`${IP}:4181`) && txt.includes('iPhone') && await mac.locator('.wifi-code').count() === 1, `${(txt.match(/http:\/\/[^\s]*4181/g) || []).join(' ')}`)
+check('the code stays blurred until Show', (await mac.locator('.wifi-code').getAttribute('data-hidden')) === 'true')
+await mac.locator('.wifi-box').screenshot({ path: 'design/shots/wifi-settings.png' })
+await b.close()
+await fetch(L + '/api/admin/wifi', { method: 'POST', headers: H, body: '{"enabled":false,"rotate":true}' })
+console.log(res.join('\n'))

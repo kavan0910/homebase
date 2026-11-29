@@ -264,7 +264,29 @@ $('#viewer-full').addEventListener('click', e => {
 /* File paths Claude mentions become tappable and open in the viewer (absolute or ~/ paths that end in a file name).
    Relative paths are resolved against `base` (a file's folder, e.g. links inside a Markdown file). */
 const PATH_RE = /(~|\/(?:Users|Volumes|private|tmp|var|opt|home|srv|mnt))\/[^\s`'"“”‘’<>()\[\]{}|]*[^\s`'"“”‘’<>()\[\]{}|.,:;!?]/g
+/* Bare web addresses in Claude's messages become links that open in a new tab (http and https only). */
+const URL_RE = /https?:\/\/[^\s<>"'`“”‘’]+/g
+function linkUrls(root) {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest('a, button, pre, .path-link') ? NodeFilter.FILTER_REJECT : /https?:\/\//.test(n.data) ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT })
+  const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode)
+  for (const n of nodes) {
+    const frag = document.createDocumentFragment(); let last = 0
+    for (const m of n.data.matchAll(URL_RE)) {
+      // leave trailing punctuation outside the link: "see http://x.com/a." or "(http://x.com)"
+      let url = m[0].replace(/[.,:;!?]+$/, '')
+      while (url.endsWith(')') && (url.match(/\(/g) || []).length < (url.match(/\)/g) || []).length) url = url.slice(0, -1)
+      while (url.endsWith(']') && !url.includes('[')) url = url.slice(0, -1)
+      let ok = false; try { ok = /^https?:$/.test(new URL(url).protocol) } catch {}
+      if (!ok) continue
+      frag.append(n.data.slice(last, m.index), h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', class: 'url-link' }, url))
+      last = m.index + url.length
+    }
+    if (!last) continue
+    frag.append(n.data.slice(last)); n.replaceWith(frag)
+  }
+}
 function linkPaths(root) {
+  linkUrls(root)
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode: n => n.parentElement.closest('a, button, pre, .path-link') ? NodeFilter.FILTER_REJECT : PATH_RE.test(n.data) ? (PATH_RE.lastIndex = 0, NodeFilter.FILTER_ACCEPT) : NodeFilter.FILTER_REJECT })
   const nodes = []; while (walker.nextNode()) nodes.push(walker.currentNode)
   for (const n of nodes) {

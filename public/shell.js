@@ -261,6 +261,7 @@
     setTimeout(() => { if (!touched) { if (!location.hash) goHome(); else syncSpace() } renderHome(); requestAnimationFrame(() => body.classList.remove('hb-boot')); setTimeout(() => empty.classList.add('home-loaded'), 1800) }, 150)
   }, 100)
   setTimeout(() => body.classList.remove('hb-boot'), 3000) // never stay hidden if boot stalls
-  window.HB = { goHome, setView, renderHome }
+  window.HB = { goHome, setView, renderHome, windowNumber }
+  WS.renderInbox?.() // redraw the list now that window numbers exist
   document.fonts?.ready.then(placeInd)
 })()

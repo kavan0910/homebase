@@ -89,12 +89,19 @@ const WS = (() => {
     box.replaceChildren()
     if (!list.length) box.append(h('div', { class: 'lanes-empty' }, 'No agents running. Open a project to start one.'))
     const cur = W.focused
+    // grouped by what they need from you; each carries its window number from the house on Home
+    const GROUP = st => st === 'waiting' ? 'Needs you' : (st === 'running' || st === 'working' || st === 'starting') ? 'Working' : (st === 'error' || st === 'exited' || st === 'closed') ? 'Stopped' : 'Idle'
+    let group = null
     for (const a of list) {
+      const g = GROUP(a.status)
+      if (g !== group) { group = g; box.append(h('div', { class: 'lane-group', 'data-group': g }, g)) }
       const isCur = cur && cur.kind === a.kind && cur.ref === a.ref
-      box.append(h('button', { class: 'lane' + (isCur ? ' active' : ''), 'data-status': a.status, onclick: () => { reveal(a.kind, a.ref); closeRail() } },
-        h('span', { class: 'status-dot' }),
-        h('span', { class: 'lane-name' }, a.title, h('span', { class: 'lane-kind' }, a.kind === 'chat' ? 'chat' : 'terminal')),
-        h('span', { class: 'lane-activity' }, a.kind === 'chat' ? a.detail : `${STATUS_TEXT[a.status] || a.status}, ${projectName(a.cwd)}`)))
+      const n = window.HB?.windowNumber?.(a.ref)
+      box.append(h('button', { class: 'lane' + (isCur ? ' active' : ''), 'data-status': a.status, 'data-ref': a.ref, 'data-kind': a.kind, title: `${a.title} (${a.kind === 'chat' ? 'Claude session' : 'terminal'})`, onclick: () => { reveal(a.kind, a.ref); closeRail() } },
+        h('span', { class: 'lane-win', 'aria-hidden': 'true' }, n ? `W${n}` : ''),
+        h('span', { class: 'status-dot', role: 'img', 'aria-label': STATUS_TEXT[a.status] || a.status }),
+        h('span', { class: 'lane-name' }, a.title, h('span', { class: 'lane-kind', 'aria-label': a.kind === 'chat' ? 'Claude session' : 'terminal' }, icon(a.kind === 'chat' ? 'spark' : 'term'))),
+        h('span', { class: 'lane-activity' }, a.kind === 'chat' ? a.detail : `${W.terms.get(a.ref)?.command || STATUS_TEXT[a.status] || a.status} · ${projectName(a.cwd)}`)))
     }
     const waiting = list.filter(a => a.status === 'waiting').length
     document.title = waiting ? `(${waiting}) Homebase` : 'Homebase'

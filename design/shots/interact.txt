@@ -6,11 +6,14 @@ PASS  browser Back returns to Home  ({"view":"home","inSpace":false,"nav":"flex"
 PASS  Projects tab shows the projects page  ({"view":"projects","inSpace":false,"nav":"flex","header":"none"})
 PASS  History tab shows past sessions
 PASS  Search opens the palette
+PASS  left panel groups sessions by what they need  (Needs you / Idle / Working)
+PASS  panel window numbers match the house  (true,true,true,true)
+PASS  history is grouped by day  (Earlier)
 PASS  desktop opens on Home with the Needs-you card
 PASS  nav badge shows the waiting count
 PASS  inline Allow sends the permission answer  (/api/sessions/3c9e1032-0000-4000-8000-000000000003/permission {"reqId":"req-mig","decision":"allow"})
 PASS  ⌘K still opens the palette
-PASS  house shows one lit window per session  (waiting,idle,running,running)
+PASS  house shows one lit window per session  (running,running,waiting,idle)
 PASS  porch light is on while a session needs you
 PASS  tapping a window opens that session
 PASS  hovering a row lights its window

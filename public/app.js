@@ -135,15 +135,21 @@ async function loadAll() {
 function renderRecent() {
   const box = $('#recent')
   box.replaceChildren()
-  const past = (state.all?.past || []).filter(p => state.recentScope === 'all' || p.app).slice(0, 12)
+  const past = (state.all?.past || []).filter(p => state.recentScope === 'all' || p.app).slice(0, 24)
   if (!past.length) {
     box.append(h('div', { class: 'recent-empty' }, state.recentScope === 'app' ? 'Sessions you start here will show up here.' : 'No past sessions yet.'))
     return
   }
+  // grouped by day, newest first
+  const day = t => { const d = new Date(t), now = new Date(); const start = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); const diff = Math.round((start(now) - start(d)) / 864e5); return diff <= 0 ? 'Today' : diff === 1 ? 'Yesterday' : diff < 7 ? 'This week' : 'Earlier' }
+  let group = null
   for (const p of past) {
+    const g = day(p.lastModified)
+    if (g !== group) { group = g; box.append(h('div', { class: 'rc-group' }, g)) }
     box.append(h('button', { class: 'rc', title: 'Continue this conversation', onclick: () => resumeSession(p) },
       h('span', { class: 'rc-title' }, p.title),
-      h('span', { class: 'rc-meta' }, `${projectName(p.cwd)}, ${ago(p.lastModified)}`)))
+      h('span', { class: 'rc-meta' }, h('span', { class: 'rc-proj' }, projectName(p.cwd)), ` · ${ago(p.lastModified)}`),
+      h('span', { class: 'rc-go', 'aria-hidden': 'true' }, 'Continue', icon('chev'))))
   }
 }
 

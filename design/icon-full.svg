@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<defs>
+<linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#232a4c"/><stop offset=".72" stop-color="#16141a"/><stop offset="1" stop-color="#13110f"/></linearGradient>
+<radialGradient id="lamp" cx=".5" cy=".6" r=".75"><stop offset="0" stop-color="#ffe6b0"/><stop offset="1" stop-color="#f4b860"/></radialGradient>
+<filter id="glow" x="-1" y="-1" width="3" height="3"><feGaussianBlur stdDeviation="16"/></filter>
+<filter id="pglow" x="-3" y="-3" width="7" height="7"><feGaussianBlur stdDeviation="9"/></filter>
+</defs>
+<g>
+<rect width="512" height="512" fill="url(#sky)"/>
+<g fill="#fff"><circle cx="92" cy="96" r="3" opacity=".8"/><circle cx="150" cy="58" r="2.2" opacity=".6"/><circle cx="64" cy="186" r="2" opacity=".5"/><circle cx="452" cy="210" r="2.4" opacity=".55"/><circle cx="236" cy="70" r="2" opacity=".5"/></g>
+<path d="M404 84a40 40 0 1 0 34 62a33 33 0 1 1-34-62z" fill="#f1ead7"/>
+<rect x="0" y="420" width="512" height="92" fill="#0f0d0b"/>
+<g transform="translate(256 300) scale(1.12) translate(-256 -300)"><rect x="316" y="150" width="30" height="78" fill="#191512"/><rect x="310" y="144" width="42" height="12" rx="2" fill="#3a322a"/>
+<rect x="156" y="236" width="200" height="184" fill="#2a241e"/>
+<path d="M120 250 256 128 392 250z" fill="#191512" stroke="#5a4a3a" stroke-width="5" stroke-linejoin="round"/>
+<rect x="120" y="244" width="272" height="10" fill="#0f0d0b" opacity=".35"/>
+<g filter="url(#glow)" opacity=".85"><rect x="180" y="268" width="56" height="62" fill="#f4b860"/><rect x="276" y="268" width="56" height="62" fill="#f4b860"/></g>
+<g stroke="#3a322a" stroke-width="6">
+<rect x="180" y="268" width="56" height="62" rx="3" fill="url(#lamp)"/><rect x="276" y="268" width="56" height="62" rx="3" fill="url(#lamp)"/>
+<path d="M208 268v62M180 299h56M304 268v62M276 299h56"/>
+</g>
+<path d="M234 420v-50a22 22 0 0 1 44 0v50z" fill="#191512" stroke="#3a322a" stroke-width="6"/>
+<circle cx="268" cy="398" r="3.5" fill="#3a322a"/>
+<circle cx="212" cy="372" r="16" fill="#ff7a59" filter="url(#pglow)" opacity=".9"/>
+<rect x="206" y="362" width="12" height="18" rx="3" fill="#ffd8c8"/></g>
+</g></svg>

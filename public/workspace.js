@@ -675,7 +675,7 @@ const WS = (() => {
     chime(a.status)
     if (localStorage.getItem('cw-notify') !== 'on' || !('Notification' in window) || Notification.permission !== 'granted') return
     try {
-      const n = new Notification(a.status === 'waiting' ? `${a.title} needs you` : `${a.title} is done`, { body: projectName(a.cwd), tag: `${a.kind}:${a.ref}`, icon: '/icon.svg' })
+      const n = new Notification(a.status === 'waiting' ? `${a.title} needs you` : `${a.title} is done`, { body: projectName(a.cwd), tag: `${a.kind}:${a.ref}`, icon: '/icon-192.png' })
       n.onclick = () => { window.focus(); reveal(a.kind, a.ref); n.close() }
     } catch {}
   }

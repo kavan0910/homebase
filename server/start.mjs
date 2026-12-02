@@ -67,12 +67,14 @@ function send(res, status, body, headers = {}) {
   res.end(isStr ? body : JSON.stringify(body))
 }
 
-async function readJson(req) {
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+
+async function readJson(req, limit = 1_000_000) {
   let size = 0
   const chunks = []
   for await (const c of req) {
     size += c.length
-    if (size > 1_000_000) throw httpErr(413, 'body too large')
+    if (size > limit) throw httpErr(413, 'body too large')
     chunks.push(c)
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') } catch { throw httpErr(400, 'bad json') }
@@ -359,16 +361,25 @@ async function api(req, res, url) {
       return
     }
     if (method !== 'POST') throw httpErr(405, 'method not allowed')
-    const b = await readJson(req)
+    const b = await readJson(req, action === 'message' ? 48_000_000 : undefined)
     if (action === 'message') {
       const text = String(b.text ?? '').trim()
-      if (!text) throw httpErr(400, 'empty message')
+      const images = []
+      for (const im of Array.isArray(b.images) ? b.images : []) {
+        const mediaType = String(im?.mediaType || '')
+        const data = String(im?.data || '')
+        if (!IMAGE_TYPES.has(mediaType)) throw httpErr(400, `unsupported image type ${mediaType || '(none)'}: use PNG, JPEG, GIF or WebP`)
+        if (!data || data.length > 5 * 1024 * 1024 || !/^[A-Za-z0-9+/]+=*$/.test(data)) throw httpErr(400, 'image too large or not valid (5 MB each at most)')
+        images.push({ mediaType, data })
+      }
+      if (images.length > 10) throw httpErr(400, 'at most 10 images per message')
+      if (!text && !images.length) throw httpErr(400, 'empty message')
       const refs = []
       for (const r of (Array.isArray(b.refs) ? b.refs : []).slice(0, 4)) {
         const dir = r.cwd ? await insideRoots(r.cwd) : undefined
         refs.push({ title: String(r.title || r.sessionId).slice(0, 80), cwd: dir, text: await sessionTranscript(String(r.sessionId), dir) })
       }
-      s.send(text, refs)
+      s.send(text, refs, images)
       return send(res, 200, { ok: true })
     }
     if (action === 'permission') {

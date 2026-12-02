@@ -345,7 +345,7 @@ function attachSession(summary) {
   if (state.sessions.has(summary.id)) return state.sessions.get(summary.id)
   const root = $('#session-tpl').content.firstElementChild.cloneNode(true)
   const s = {
-    id: summary.id, summary, root, lastSeq: 0, es: null, refs: [],
+    id: summary.id, summary, root, lastSeq: 0, es: null, refs: [], images: [],
     transcript: $('.transcript', root), textarea: $('textarea', root), dock: $('.dock', root),
     tools: new Map(), live: null, liveThinking: null, catalog: null, init: null, asks: new Map(), activity: '', lastDone: 0,
   }
@@ -359,6 +359,7 @@ function attachSession(summary) {
   $('.s-model', root).addEventListener('change', e => api(`/api/sessions/${s.id}/model`, { method: 'POST', body: { model: e.target.value } }).catch(err => notice(s, err.message, 'err')))
   $('.s-catalog-btn', root).addEventListener('click', () => { const c = $('.s-catalog', root); c.hidden = !c.hidden })
   $('.ctx', root).addEventListener('click', () => openPicker('attach', s))
+  wireImages(s)
   // "jump to latest" button, shown while scrolled up
   const jump = h('button', { class: 'jump-latest', hidden: true, 'aria-label': 'Scroll to the latest message', onclick: () => s.transcript.scrollTo({ top: s.transcript.scrollHeight, behavior: 'smooth' }) }, icon('chev'), 'Latest')
   s.jump = jump
@@ -450,7 +451,7 @@ function updateSummary(s, sum) {
   s.root.dataset.status = status
   $('.s-mode', s.root).value = permissionMode
   const busy = status === 'running' || status === 'waiting' || status === 'starting'
-  const hasText = Boolean(s.textarea.value.trim())
+  const hasText = Boolean(s.textarea.value.trim() || s.images.length)
   $('.stop', s.root).hidden = !busy || hasText
   $('.send', s.root).hidden = busy && !hasText
   $('.send', s.root).disabled = !hasText
@@ -563,6 +564,7 @@ function toolResult(s, block) {
 }
 
 const textOf = c => typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b.type === 'text').map(b => b.text).join('\n') : ''
+const imagesOf = c => Array.isArray(c) ? c.filter(b => b.type === 'image' && b.source?.type === 'base64' && b.source.data).map(b => `data:${b.source.media_type};base64,${b.source.data}`) : []
 
 /** Messages the harness injected (subagent reports, skill text, usage notes): small collapsed cards, never "you" bubbles. */
 function metaCard(s, text, origin) {
@@ -587,7 +589,7 @@ function metaCard(s, text, origin) {
   append(s, h('details', { class: 'meta-card' }, h('summary', {}, icon(md ? 'bot' : 'spark'), h('span', {}, title)), content))
 }
 
-function userBubble(s, text, refs) {
+function userBubble(s, text, refs, imgs = []) {
   foldOld(s)
   const cmd = text.match(/<command-name>([^<]*)<\/command-name>/)
   if (cmd) text = `${cmd[1]} ${(text.match(/<command-args>([^<]*)<\/command-args>/) || [])[1] || ''}`.trim()
@@ -603,11 +605,13 @@ function userBubble(s, text, refs) {
     refs = [...text.matchAll(/<reference_session title="([^"]*)"/g)].map(m => m[1])
     text = text.replace(/^[\s\S]*Use them as background for this request:\n\n/, '')
   }
-  const bubble = h('div', { class: 'bubble' + (text.length > FOLD_CHARS ? ' clamped' : '') }, text)
+  if (text === '(see the attached image)' && imgs.length) text = ''
+  const bubble = text ? h('div', { class: 'bubble' + (text.length > FOLD_CHARS ? ' clamped' : '') }, text) : null
   const more = text.length > FOLD_CHARS ? h('button', { class: 'fold-toggle', onclick: () => { more.textContent = bubble.classList.toggle('clamped') ? 'Show more' : 'Show less' } }, 'Show more') : null
+  const pics = imgs.length ? h('div', { class: 'msg-images' }, imgs.map(src => h('img', { src, alt: 'Attached image', loading: 'lazy', onclick: e => e.currentTarget.classList.toggle('big') }))) : null
   append(s, h('div', { class: 'msg user' },
     refs?.length ? h('div', { class: 'ref-tags' }, refs.map(r => h('span', { class: 'ref-tag' }, icon('clip'), r))) : null,
-    bubble, more))
+    pics, bubble, more))
 }
 
 function assistantText(s, text, parentId) {
@@ -666,7 +670,7 @@ function handleEvent(s, ev) {
       if (Array.isArray(content) && content.some(c => c.type === 'tool_result')) { for (const c of content) if (c.type === 'tool_result') toolResult(s, c); return }
       if (ev.parent_tool_use_id) return
       if (ev.history && (ev.is_meta || ev.origin)) { const t = textOf(content); if (t || ev.origin?.report) metaCard(s, t || '', ev.origin); return }
-      if (ev.cw_local || ev.history) { const t = textOf(content); if (t) userBubble(s, t, ev.refs) }
+      if (ev.cw_local || ev.history) { const t = textOf(content), imgs = imagesOf(content); if (t || imgs.length) userBubble(s, t, ev.refs, imgs) }
       return
     }
     case 'result': {
@@ -831,24 +835,105 @@ function runLocalCommand(s, text) {
 
 async function sendMessage(s) {
   const text = s.textarea.value.trim()
-  if (!text) return
-  if (runLocalCommand(s, text)) { s.textarea.value = ''; autoGrow(s.textarea); updateSummary(s, {}); return }
-  const refs = s.refs
+  if (s.imagesPending) return notice(s, 'Still preparing your image, one moment.')
+  if (!text && !s.images.length) return
+  if (!s.images.length && runLocalCommand(s, text)) { s.textarea.value = ''; autoGrow(s.textarea); updateSummary(s, {}); return }
+  const refs = s.refs, images = s.images
   s.textarea.value = ''; autoGrow(s.textarea)
-  s.refs = []; renderChips(s)
+  s.refs = []; s.images = []; renderChips(s)
   s.stick = true
   updateSummary(s, {})
-  try { await api(`/api/sessions/${s.id}/message`, { method: 'POST', body: { text, refs } }) }
-  catch (e) { notice(s, e.message, 'err'); s.textarea.value = text; s.refs = refs; renderChips(s); updateSummary(s, {}) }
+  try { await api(`/api/sessions/${s.id}/message`, { method: 'POST', body: { text, refs, images: images.map(i => ({ mediaType: i.mediaType, data: i.data })) } }) }
+  catch (e) { notice(s, e.message, 'err'); s.textarea.value = text; s.refs = refs; s.images = images; renderChips(s); updateSummary(s, {}) }
+}
+
+/* ================= image attachments: picker button, paste, drag and drop ================= */
+const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+const IMG_MAX_B64 = 4_900_000 // the API takes up to 5 MB per image
+const IMG_MAX_SIDE = 2000 // larger gets downscaled anyway; this keeps uploads small from phones
+const IMG_MAX_COUNT = 10
+
+const fileToDataUrl = f => new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f) })
+
+/** Read an image file into { mediaType, data, url }, re-encoding it when it's too big or a format the API won't take (e.g. HEIC). */
+async function prepareImage(file) {
+  let bmp = null
+  try { bmp = await createImageBitmap(file) } catch {}
+  const supported = IMG_TYPES.includes(file.type)
+  if (supported && file.size * 4 / 3 < IMG_MAX_B64 && (!bmp || Math.max(bmp.width, bmp.height) <= IMG_MAX_SIDE)) {
+    bmp?.close?.()
+    const url = await fileToDataUrl(file)
+    return { mediaType: file.type, data: url.slice(url.indexOf(',') + 1), url }
+  }
+  if (!bmp) throw new Error(`Couldn't read ${file.name || 'that image'}. Try a PNG or JPEG.`)
+  let side = IMG_MAX_SIDE, url = ''
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const scale = Math.min(1, side / Math.max(bmp.width, bmp.height))
+    const c = document.createElement('canvas')
+    c.width = Math.max(1, Math.round(bmp.width * scale)); c.height = Math.max(1, Math.round(bmp.height * scale))
+    const ctx = c.getContext('2d')
+    const png = file.type === 'image/png' && attempt === 0
+    if (!png) { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height) } // JPEG has no transparency
+    ctx.drawImage(bmp, 0, 0, c.width, c.height)
+    url = png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', attempt < 3 ? 0.86 : 0.72)
+    if (url.length - url.indexOf(',') - 1 < IMG_MAX_B64) break
+    if (attempt >= 1) side = Math.round(side * 0.75)
+    url = ''
+  }
+  bmp.close?.()
+  if (!url) throw new Error(`${file.name || 'That image'} is too large to send.`)
+  return { mediaType: url.slice(5, url.indexOf(';')), data: url.slice(url.indexOf(',') + 1), url }
+}
+
+async function addImages(s, files) {
+  files = [...files].filter(f => f && (f.type.startsWith('image/') || /\.(heic|heif|png|jpe?g|gif|webp)$/i.test(f.name || '')))
+  if (!files.length) return
+  const room = IMG_MAX_COUNT - s.images.length
+  if (room <= 0) return notice(s, `You can attach up to ${IMG_MAX_COUNT} images per message.`, 'err')
+  if (files.length > room) notice(s, `Only the first ${room} image${room === 1 ? '' : 's'} were added (${IMG_MAX_COUNT} per message at most).`, 'err')
+  s.imagesPending = (s.imagesPending || 0) + 1
+  try {
+    for (const f of files.slice(0, room)) {
+      try { s.images.push({ ...(await prepareImage(f)), name: f.name || 'Pasted image' }) }
+      catch (e) { notice(s, e.message, 'err') }
+      renderChips(s)
+    }
+  } finally { s.imagesPending--; updateSummary(s, {}) }
+}
+
+function wireImages(s) {
+  const input = $('.img-input', s.root)
+  $('.img', s.root).addEventListener('click', () => input.click())
+  input.addEventListener('change', () => { addImages(s, input.files); input.value = ''; if (!isPhone()) s.textarea.focus() })
+  s.textarea.addEventListener('paste', e => {
+    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'))
+    if (!files.length) return
+    e.preventDefault()
+    addImages(s, files)
+  })
+  const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files')
+  let depth = 0
+  s.root.addEventListener('dragenter', e => { if (!hasFiles(e)) return; e.preventDefault(); depth++; s.root.classList.add('drop-on') })
+  s.root.addEventListener('dragover', e => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy' } })
+  s.root.addEventListener('dragleave', e => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; s.root.classList.remove('drop-on') } })
+  s.root.addEventListener('drop', e => {
+    if (!hasFiles(e)) return
+    e.preventDefault(); depth = 0; s.root.classList.remove('drop-on')
+    addImages(s, e.dataTransfer.files)
+  })
 }
 
 /* ================= session picker: continue, branch, attach ================= */
 function renderChips(s) {
   const box = $('.chips', s.root)
-  box.hidden = !s.refs.length
-  box.replaceChildren(...s.refs.map((r, i) => h('span', { class: 'chip', title: shortPath(r.cwd) },
-    icon('clip'), h('span', {}, r.title),
-    h('button', { 'aria-label': `Remove ${r.title}`, onclick: () => { s.refs.splice(i, 1); renderChips(s) } }, icon('x')))))
+  box.hidden = !s.refs.length && !s.images.length
+  box.replaceChildren(
+    ...s.images.map((im, i) => h('span', { class: 'chip img-chip', title: im.name },
+      h('img', { src: im.url, alt: '' }), h('span', {}, im.name),
+      h('button', { 'aria-label': `Remove ${im.name}`, onclick: () => { s.images.splice(i, 1); renderChips(s); updateSummary(s, {}) } }, icon('x')))),
+    ...s.refs.map((r, i) => h('span', { class: 'chip', title: shortPath(r.cwd) },
+      icon('clip'), h('span', {}, r.title),
+      h('button', { 'aria-label': `Remove ${r.title}`, onclick: () => { s.refs.splice(i, 1); renderChips(s) } }, icon('x')))))
 }
 
 let pickerMode = 'open', pickerTarget = null

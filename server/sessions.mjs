@@ -256,7 +256,7 @@ export class Session {
     return true
   }
 
-  send(text, refs = []) {
+  send(text, refs = [], images = []) {
     if (this.status === 'closed' || this.status === 'error') throw new Error('Session has ended')
     if (this.stale && this.sdkSessionId && !this.pending.size) {
       // the running SDK process doesn't know about turns added elsewhere: resume fresh from the transcript
@@ -265,10 +265,13 @@ export class Session {
       this.runQuery(this.sdkSessionId, false)
       try { old?.close() } catch {}
     }
-    this.emit({ type: 'user', message: { role: 'user', content: text }, cw_local: true, refs: refs.map(r => r.title) })
+    const imageBlocks = images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } }))
+    const blocks = t => [...imageBlocks, ...(t ? [{ type: 'text', text: t }] : [])]
+    this.emit({ type: 'user', message: { role: 'user', content: imageBlocks.length ? blocks(text) : text }, cw_local: true, refs: refs.map(r => r.title) })
     const prefix = refs.map(r => `<reference_session title="${r.title.replace(/"/g, "'")}" cwd="${r.cwd ?? ''}">\n${r.text}\n</reference_session>`).join('\n\n')
-    const content = prefix ? `${prefix}\n\nThe user attached the session transcript(s) above as reference context. Use them as background for this request:\n\n${text}` : text
-    this.input.push({ type: 'user', message: { role: 'user', content }, parent_tool_use_id: null })
+    const ask = text || (imageBlocks.length ? '(see the attached image)' : '')
+    const content = prefix ? `${prefix}\n\nThe user attached the session transcript(s) above as reference context. Use them as background for this request:\n\n${ask}` : text
+    this.input.push({ type: 'user', message: { role: 'user', content: imageBlocks.length ? blocks(content) : content }, parent_tool_use_id: null })
     this.setStatus('running')
   }
 

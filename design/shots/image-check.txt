@@ -1,0 +1,9 @@
+PASS  a pasted screenshot (iPhone-style clipboard) shows as a thumbnail
+PASS  …and nothing lands in the text box
+PASS  send is enabled with only an image
+PASS  image-only message is sent (not "empty")  (text "", 1 image, image/png, 15 KB)
+PASS  the composer clears after sending
+PASS  a huge photo is resized before sending  (82.6 MB 6000×4000 → 1.81 MB 2000×1333 image/jpeg)
+PASS  text and image go out together
+PASS  whole request stays well under the server limit  (2.41 MB)
+PASS  a non-image file is ignored

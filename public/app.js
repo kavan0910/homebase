@@ -906,9 +906,12 @@ function wireImages(s) {
   $('.img', s.root).addEventListener('click', () => input.click())
   input.addEventListener('change', () => { addImages(s, input.files); input.value = ''; if (!isPhone()) s.textarea.focus() })
   s.textarea.addEventListener('paste', e => {
-    const files = [...(e.clipboardData?.files || [])].filter(f => f.type.startsWith('image/'))
+    // some browsers (iPhone Safari) expose a pasted image only through clipboardData.items, not .files
+    const cd = e.clipboardData
+    let files = [...(cd?.files || [])].filter(f => f.type.startsWith('image/'))
+    if (!files.length) files = [...(cd?.items || [])].filter(i => i.kind === 'file' && i.type.startsWith('image/')).map(i => i.getAsFile()).filter(Boolean)
     if (!files.length) return
-    e.preventDefault()
+    if (!cd.getData('text/plain')) e.preventDefault() // keep any text that came along; a bare screenshot pastes nothing
     addImages(s, files)
   })
   const hasFiles = e => [...(e.dataTransfer?.types || [])].includes('Files')

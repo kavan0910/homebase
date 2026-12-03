@@ -1,0 +1,10 @@
+PASS  image + text accepted
+PASS  the conversation shows the sent image
+PASS  Claude sees the image (answers "red")  ("Red")
+PASS  empty message still refused
+PASS  wrong image type refused
+PASS  broken base64 refused
+PASS  more than 10 images refused
+PASS  an image over 5 MB refused  (400)
+PASS  a body over 48 MB refused  (413)
+PASS  other endpoints still capped at 1 MB  (413)

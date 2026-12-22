@@ -1,3 +1,5 @@
+> Superseded: this was the reference study for the house design. The v2 brief is `REDESIGN.md`.
+
 # Reference study: the Awwwards animation collection
 
 This is the only reference set for the design. No single product site was copied.

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { watchFile, unwatchFile, existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
-import { query, listSessions, getSessionMessages } from '@anthropic-ai/claude-agent-sdk'
+import { query, listSessions, getSessionMessages, USAGE_LIMIT_ERROR_PREFIXES } from '@anthropic-ai/claude-agent-sdk'
 
 /** Simple async queue: the SDK reads user turns from it for as long as the session lives. */
 class InputQueue {
@@ -40,6 +40,19 @@ function transcriptPath(id) {
 }
 const MODES = new Set(['default', 'acceptEdits', 'plan', 'bypassPermissions', 'auto'])
 
+const LIMIT_PREFIXES = USAGE_LIMIT_ERROR_PREFIXES ?? ["You've hit your", "You've reached your"]
+const RESUME_GRACE_MS = 60_000          // wait a minute past the reset time before continuing
+const UNKNOWN_RESET_RETRY_MS = 15 * 60_000 // no reset time given: try again every 15 minutes
+export const CONTINUE_PROMPT = 'Your usage limit has reset. Continue the task you were working on when the limit was reached; do not repeat work that is already complete.'
+
+/** True when an assistant message is the CLI's synthetic "usage limit reached" reply. */
+export function isUsageLimitMessage(msg) {
+  if (msg?.type !== 'assistant') return false
+  const c = msg.message?.content
+  const text = typeof c === 'string' ? c : Array.isArray(c) ? c.filter(b => b.type === 'text').map(b => b.text).join('') : ''
+  return LIMIT_PREFIXES.some(p => text.trimStart().startsWith(p)) && (msg.error === 'rate_limit' || msg.error === 'billing_error' || msg.message?.model === '<synthetic>' || !msg.error)
+}
+
 export class Session {
   constructor({ cwd, model, permissionMode, resume, fork, title }) {
     this.id = randomUUID()
@@ -63,6 +76,10 @@ export class Session {
     this.watched = new Map()   // session id -> transcript path
     this.stale = false         // transcript gained turns from elsewhere; restart the SDK before the next send
     this.gen = 0
+    this.limit = null          // { until: epoch ms | null } while a usage limit has paused this session
+    this.limitInfo = null      // latest rejected rate_limit_event info, for its resetsAt
+    this.held = []             // messages sent while limited, delivered one per turn after the reset
+    this.limitTimer = null
   }
 
   summary() {
@@ -70,6 +87,7 @@ export class Session {
       id: this.id, title: this.title, cwd: this.cwd, status: this.status, model: this.model ?? this.init?.model ?? null,
       permissionMode: this.permissionMode, sdkSessionId: this.sdkSessionId, createdAt: this.createdAt,
       pending: this.pending.size, costUsd: this.costUsd,
+      limitedUntil: this.limit?.until ?? null, held: this.userHeld(),
     }
   }
 
@@ -195,6 +213,17 @@ export class Session {
       this.emit({ type: 'cw_init', init: msg, summary: this.summary() })
       return
     }
+    if (msg.type === 'rate_limit_event') {
+      const info = msg.rate_limit_info
+      if (info?.status === 'rejected') this.limitInfo = info
+      return
+    }
+    if (isUsageLimitMessage(msg)) {
+      const resetsAt = this.limitInfo?.resetsAt ?? msg.apiErrorParams?.rate_limit_info?.resetsAt
+      this.limit = { until: resetsAt ? resetsAt * 1000 : null }
+      this.emit(msg)
+      return
+    }
     if (msg.type === 'stream_event') {
       // Live text deltas only; the full assistant message that follows is what gets buffered for replay.
       const e = msg.event
@@ -206,7 +235,9 @@ export class Session {
     if (msg.type === 'result') {
       if (typeof msg.total_cost_usd === 'number') this.costUsd = msg.total_cost_usd
       this.emit(msg)
-      if (this.status !== 'closed') this.setStatus(this.pending.size ? 'waiting' : 'idle')
+      if (this.limit) this.pauseForLimit()
+      else if (this.held.length && this.status !== 'closed') this.deliverNext()
+      else if (this.status !== 'closed') this.setStatus(this.pending.size ? 'waiting' : 'idle')
       // mark this turn's transcript lines as seen so they aren't replayed as "from elsewhere"
       for (const id of new Set([...this.watched.keys(), this.sdkSessionId])) if (id) this.syncSeen(id)
       return
@@ -256,8 +287,56 @@ export class Session {
     return true
   }
 
+  /** The turn hit a usage limit: hold everything and continue automatically once it resets. */
+  pauseForLimit() {
+    this.limitInfo = null
+    const until = this.limit.until
+    clearTimeout(this.limitTimer)
+    const wait = until ? Math.max(until + RESUME_GRACE_MS - Date.now(), 5_000) : UNKNOWN_RESET_RETRY_MS
+    this.limitTimer = setTimeout(() => this.resumeAfterLimit(), wait)
+    this.limitTimer.unref?.()
+    // the interrupted task comes first, then whatever the user sent while waiting
+    if (!this.held.length || this.held[0].continue !== true) this.held.unshift({ continue: true })
+    this.setStatus('limited')
+    this.emit({ type: 'cw_limit', until, held: this.userHeld(), resuming: false, summary: this.summary() })
+  }
+
+  userHeld() { return this.held.filter(m => !m.continue).length }
+
+  resumeAfterLimit() {
+    clearTimeout(this.limitTimer); this.limitTimer = null
+    if (this.ended || this.status === 'closed' || this.status === 'error') return
+    this.limit = null
+    this.emit({ type: 'cw_limit', until: null, held: this.userHeld(), resuming: true })
+    this.deliverNext()
+  }
+
+  /** Feed the next held message to Claude; the next result (if not limited again) delivers the one after. */
+  deliverNext() {
+    const m = this.held.shift()
+    if (!m) return this.setStatus('idle')
+    if (m.continue) this.push(CONTINUE_PROMPT, [], [])
+    else this.push(m.text, m.refs, m.images)
+  }
+
   send(text, refs = [], images = []) {
     if (this.status === 'closed' || this.status === 'error') throw new Error('Session has ended')
+    const imageBlocks = images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } }))
+    const echo = imageBlocks.length ? [...imageBlocks, ...(text ? [{ type: 'text', text }] : [])] : text
+    if (this.limit) {
+      // limited: show it now, deliver it after the reset instead of letting it fail against the limit
+      this.held.push({ text, refs, images })
+      this.emit({ type: 'user', message: { role: 'user', content: echo }, cw_local: true, cw_held: true, refs: refs.map(r => r.title) })
+      this.emit({ type: 'cw_limit', until: this.limit.until, held: this.userHeld(), resuming: false, summary: this.summary() })
+      this.emit({ type: 'cw_status', status: this.status, summary: this.summary() })
+      return
+    }
+    this.emit({ type: 'user', message: { role: 'user', content: echo }, cw_local: true, refs: refs.map(r => r.title) })
+    this.push(text, refs, images)
+  }
+
+  /** Hand one user turn to the SDK. */
+  push(text, refs = [], images = []) {
     if (this.stale && this.sdkSessionId && !this.pending.size) {
       // the running SDK process doesn't know about turns added elsewhere: resume fresh from the transcript
       this.stale = false
@@ -267,7 +346,6 @@ export class Session {
     }
     const imageBlocks = images.map(i => ({ type: 'image', source: { type: 'base64', media_type: i.mediaType, data: i.data } }))
     const blocks = t => [...imageBlocks, ...(t ? [{ type: 'text', text: t }] : [])]
-    this.emit({ type: 'user', message: { role: 'user', content: imageBlocks.length ? blocks(text) : text }, cw_local: true, refs: refs.map(r => r.title) })
     const prefix = refs.map(r => `<reference_session title="${r.title.replace(/"/g, "'")}" cwd="${r.cwd ?? ''}">\n${r.text}\n</reference_session>`).join('\n\n')
     const ask = text || (imageBlocks.length ? '(see the attached image)' : '')
     const content = prefix ? `${prefix}\n\nThe user attached the session transcript(s) above as reference context. Use them as background for this request:\n\n${ask}` : text
@@ -275,7 +353,16 @@ export class Session {
     this.setStatus('running')
   }
 
-  async interrupt() { await this.q?.interrupt() }
+  async interrupt() {
+    if (this.limit || this.held.length) {
+      // Stop while paused: drop the automatic continuation and anything still held
+      clearTimeout(this.limitTimer); this.limitTimer = null
+      this.limit = null; this.held = []
+      this.emit({ type: 'cw_note', text: 'Stopped. Nothing will be sent when the usage limit resets.' })
+      if (this.status === 'limited') return this.setStatus('idle')
+    }
+    await this.q?.interrupt()
+  }
   async setMode(mode) {
     if (!MODES.has(mode)) throw new Error('bad mode')
     await this.q.setPermissionMode(mode)
@@ -289,6 +376,7 @@ export class Session {
   }
   close() {
     this.ended = true
+    clearTimeout(this.limitTimer)
     for (const p of this.watched.values()) unwatchFile(p)
     this.watched.clear()
     this.input.close()

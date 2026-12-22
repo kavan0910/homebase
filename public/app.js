@@ -824,6 +824,31 @@ function setCatalog(s, catalog) {
   )
 }
 
+/* ↑/↓ prompt history, like the CLI: ↑ on the first line recalls older prompts from this project (including ones typed
+   in the terminal CLI), ↓ on the last line goes back towards newer ones and finally restores what you were typing. */
+async function loadPromptHistory(s) {
+  if (s.hist) return s.hist
+  s.histLoading ??= api(`/api/prompt-history?path=${encodeURIComponent(s.summary.cwd)}`).then(list => (s.hist = Array.isArray(list) ? list : [])).catch(() => (s.hist = [])).finally(() => { s.histLoading = null })
+  return s.histLoading
+}
+function rememberPrompt(s, text) {
+  if (!text) return
+  if (s.hist && s.hist[0] !== text) s.hist.unshift(text)
+  s.histIdx = -1; s.histDraft = ''
+}
+function recallPrompt(s, dir) {
+  const t = s.textarea, list = s.hist || []
+  const next = (s.histIdx ?? -1) + dir
+  if (next < -1 || next >= list.length) return false
+  if ((s.histIdx ?? -1) === -1) s.histDraft = t.value // leaving the draft: keep it to come back to
+  s.histIdx = next
+  t.value = next === -1 ? s.histDraft || '' : list[next]
+  const at = dir > 0 ? 0 : t.value.length // stepping back lands at the top, so ↑ keeps going; forward lands at the end
+  t.setSelectionRange(at, at)
+  s.histSetting = true; t.dispatchEvent(new Event('input')); s.histSetting = false
+  return true
+}
+
 function autoGrow(t) { t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 220) + 'px' }
 
 function wireComposer(s) {
@@ -845,7 +870,7 @@ function wireComposer(s) {
     sug.replaceChildren(...items.map((c, i) => h('button', { class: 'sug' + (i === 0 ? ' on' : ''), type: 'button', onmousedown: e => { e.preventDefault(); pick(i) } }, h('b', {}, '/' + c.name), h('span', {}, c.description))))
     sug.hidden = false
   }
-  t.addEventListener('input', () => { autoGrow(t); show(); updateSummary(s, {}) })
+  t.addEventListener('input', () => { if (s.histSetting) close(); else { s.histIdx = -1; show() } autoGrow(t); updateSummary(s, {}) })
   t.addEventListener('keydown', e => {
     if (!sug.hidden && items.length) {
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
@@ -859,8 +884,19 @@ function wireComposer(s) {
       else if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) { e.preventDefault(); pick(idx); return }
       if (e.key === 'Escape') { close(); return }
     }
+    if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && !e.isComposing && t.selectionStart === t.selectionEnd) {
+      const up = e.key === 'ArrowUp'
+      const onEdge = up ? !t.value.slice(0, t.selectionStart).includes('\n') : !t.value.slice(t.selectionEnd).includes('\n')
+      if (onEdge && (up || (s.histIdx ?? -1) > -1)) {
+        e.preventDefault()
+        if (s.hist) recallPrompt(s, up ? 1 : -1)
+        else loadPromptHistory(s).then(() => recallPrompt(s, up ? 1 : -1))
+        return
+      }
+    }
     if (e.key === 'Enter' && !e.shiftKey && !matchMedia('(pointer: coarse)').matches && !e.isComposing) { e.preventDefault(); sendMessage(s) }
   })
+  t.addEventListener('focus', () => { loadPromptHistory(s) }, { once: true })
   t.addEventListener('blur', () => setTimeout(close, 150))
 }
 
@@ -886,6 +922,7 @@ async function sendMessage(s) {
   const text = s.textarea.value.trim()
   if (s.imagesPending) return notice(s, 'Still preparing your image, one moment.')
   if (!text && !s.images.length) return
+  rememberPrompt(s, text)
   if (!s.images.length && runLocalCommand(s, text)) { s.textarea.value = ''; autoGrow(s.textarea); updateSummary(s, {}); return }
   const refs = s.refs, images = s.images
   s.textarea.value = ''; autoGrow(s.textarea)

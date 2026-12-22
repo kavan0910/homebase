@@ -6,6 +6,7 @@ import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { checkAccess, checkMutation } from './access.mjs'
 import { SessionManager, sessionTranscript } from './sessions.mjs'
+import { PromptHistory } from './prompts.mjs'
 import { transcribe } from './voice.mjs'
 import { Lock } from './lock.mjs'
 import { Lan, pairPage } from './lan.mjs'
@@ -29,6 +30,8 @@ const PORT = Number(process.env.PORT) || 4180
 const expand = p => (p.startsWith('~/') ? join(homedir(), p.slice(2)) : p)
 const ROOTS = (process.env.WORKSPACE_ROOTS || '~/Documents/Code')
   .split(',').map(s => s.trim()).filter(Boolean).map(expand).filter(p => existsSync(p))
+// Optional: where projects used to live (FORMER_ROOTS=~/Documents/Code,...), so ↑ still recalls CLI prompts typed there.
+const FORMER_ROOTS = (process.env.FORMER_ROOTS || '').split(',').map(s => s.trim()).filter(Boolean).map(expand)
 
 const manager = new SessionManager()
 const lock = new Lock(join(APP_DIR, 'data'))
@@ -39,6 +42,7 @@ const terminals = new TerminalManager()
 const LAYOUT_FILE = join(APP_DIR, 'data', 'layout.json')
 // Remember which Claude Code sessions were started from this app, so "Recent" can show them first.
 const APP_SESSIONS_FILE = join(APP_DIR, 'data', 'app-sessions.json')
+const prompts = new PromptHistory(APP_DIR) // ↑/↓ in the composer, shared with the CLI's history
 const appSessions = new Set(existsSync(APP_SESSIONS_FILE) ? JSON.parse(readFileSync(APP_SESSIONS_FILE, 'utf8')) : [])
 manager.onSdkId = id => { if (!appSessions.has(id)) { appSessions.add(id); writeFileSync(APP_SESSIONS_FILE, JSON.stringify([...appSessions])) } }
 const HIDDEN = new Set(['.git', '.DS_Store', 'node_modules', '.venv', '__pycache__', '.next', '.pytest_cache'])
@@ -311,6 +315,17 @@ async function api(req, res, url) {
   if (method === 'GET' && pathname === '/api/projects') return send(res, 200, await listProjects())
   if (method === 'GET' && pathname === '/api/tree') return send(res, 200, await listDir(url.searchParams.get('path')))
   if (method === 'GET' && pathname === '/api/file') return send(res, 200, await readTextFile(url.searchParams.get('path')))
+  if (method === 'GET' && pathname === '/api/prompt-history') {
+    const raw = url.searchParams.get('path')
+    const dir = await insideRoots(raw)
+    const paths = [dir, resolve(expand(raw))]
+    // projects that moved keep their CLI history: ~/code/app also reads what was typed in <former root>/app
+    for (const r of ROOTS) {
+      const rr = await realpath(r).catch(() => r)
+      if (dir.startsWith(rr + sep)) for (const f of FORMER_ROOTS) paths.push(join(f, dir.slice(rr.length + 1)))
+    }
+    return send(res, 200, await prompts.list(paths))
+  }
   if (method === 'GET' && pathname === '/api/history') {
     const dir = await insideRoots(url.searchParams.get('path'))
     return send(res, 200, await manager.history(dir))
@@ -380,6 +395,7 @@ async function api(req, res, url) {
         refs.push({ title: String(r.title || r.sessionId).slice(0, 80), cwd: dir, text: await sessionTranscript(String(r.sessionId), dir) })
       }
       s.send(text, refs, images)
+      if (text) prompts.add(s.cwd, text, s.sdkSessionId).catch(e => console.error('prompt history:', e.message))
       return send(res, 200, { ok: true })
     }
     if (action === 'permission') {

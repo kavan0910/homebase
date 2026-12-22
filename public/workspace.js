@@ -90,7 +90,7 @@ const WS = (() => {
     if (!list.length) box.append(h('div', { class: 'lanes-empty' }, 'No agents running. Open a project to start one.'))
     const cur = W.focused
     // grouped by what they need from you; each carries its window number from the house on Home
-    const GROUP = st => st === 'waiting' ? 'Needs you' : (st === 'running' || st === 'working' || st === 'starting') ? 'Working' : (st === 'error' || st === 'exited' || st === 'closed') ? 'Stopped' : 'Idle'
+    const GROUP = st => st === 'waiting' ? 'Needs you' : (st === 'running' || st === 'working' || st === 'starting' || st === 'limited') ? 'Working' : (st === 'error' || st === 'exited' || st === 'closed') ? 'Stopped' : 'Idle'
     let group = null
     for (const a of list) {
       const g = GROUP(a.status)

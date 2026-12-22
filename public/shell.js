@@ -107,7 +107,7 @@
     if (!winOf.has(ref)) { const used = new Set(winOf.values()); let n = 1; while (used.has(n)) n++; winOf.set(ref, n) }
     return winOf.get(ref)
   }
-  const STATUS_WORD = { waiting: 'needs you', running: 'working', working: 'working', starting: 'starting', done: 'finished', idle: 'idle', error: 'stopped', closed: 'closed', exited: 'stopped' }
+  const STATUS_WORD = { waiting: 'needs you', running: 'working', working: 'working', starting: 'starting', done: 'finished', idle: 'idle', limited: 'paused for limit', error: 'stopped', closed: 'closed', exited: 'stopped' }
   function renderHouse(list, needs, working) {
     const live = new Set(list.map(a => a.ref))
     for (const ref of [...winOf.keys()]) if (!live.has(ref)) winOf.delete(ref)

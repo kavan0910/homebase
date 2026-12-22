@@ -124,7 +124,15 @@ function activityText(s) {
   if (st === 'running') return s.activity || 'Working…'
   if (st === 'closed') return 'Ended'
   if (st === 'error') return 'Stopped with an error'
+  if (st === 'limited') return limitText(s.summary)
   return s.lastDone ? `Finished ${ago(s.lastDone)}` : `Ready in ${projectName(s.summary.cwd)}`
+}
+
+/** "Paused: usage limit · continues at 12:31 AM", plus how many messages are waiting to go. */
+function limitText(sum) {
+  const at = sum.limitedUntil ? new Date(sum.limitedUntil + 60_000).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : null
+  const held = sum.held ? ` · ${sum.held} message${sum.held > 1 ? 's' : ''} waiting` : ''
+  return `Paused: usage limit · ${at ? `continues at ${at}` : 'continues when it resets'}${held}`
 }
 
 async function loadAll() {
@@ -450,7 +458,7 @@ function updateSummary(s, sum) {
   $('.s-cwd', s.root).textContent = shortPath(cwd)
   s.root.dataset.status = status
   $('.s-mode', s.root).value = permissionMode
-  const busy = status === 'running' || status === 'waiting' || status === 'starting'
+  const busy = status === 'running' || status === 'waiting' || status === 'starting' || status === 'limited'
   const hasText = Boolean(s.textarea.value.trim() || s.images.length)
   $('.stop', s.root).hidden = !busy || hasText
   $('.send', s.root).hidden = busy && !hasText
@@ -467,7 +475,7 @@ function updateSummary(s, sum) {
   else if ([...sel.options].some(o => o.value === 'default')) sel.value = 'default'
   const ended = status === 'closed' || status === 'error'
   s.textarea.disabled = ended
-  s.textarea.placeholder = ended ? 'This session has ended. Continue it from Recent.' : isPhone() ? 'Ask Claude, or type /' : 'Ask Claude, or type / for commands'
+  s.textarea.placeholder = ended ? 'This session has ended. Continue it from Recent.' : status === 'limited' ? 'Paused for the usage limit. Messages go out when it resets.' : isPhone() ? 'Ask Claude, or type /' : 'Ask Claude, or type / for commands'
   if (status === 'idle' && s.prevStatus === 'running') s.lastDone = Date.now()
   s.prevStatus = status
   renderLanes()
@@ -639,6 +647,10 @@ function handleEvent(s, ev) {
     case 'cw_catalog': return setCatalog(s, ev.catalog)
     case 'cw_error': return notice(s, ev.error, 'err')
     case 'cw_note': return notice(s, ev.text)
+    case 'cw_limit':
+      if (ev.summary) updateSummary(s, ev.summary)
+      if (ev.history) return
+      return notice(s, ev.resuming ? `Usage limit reset. Continuing the task${ev.held ? ` and sending ${ev.held} held message${ev.held > 1 ? 's' : ''}` : ''}.` : limitText(s.summary))
     case 'cw_delta': {
       if (ev.parent_tool_use_id) return
       if (ev.kind === 'thinking_delta') {
@@ -677,7 +689,8 @@ function handleEvent(s, ev) {
       clearLive(s)
       foldOld(s)
       s.activity = ''
-      if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) notice(s, `Claude stopped: ${ev.subtype === 'error_max_turns' ? 'reached the turn limit' : ev.result || ev.subtype || 'error'}`, 'err')
+      if (s.summary.status === 'limited' || /^You('ve| have) (hit|reached) your/.test(ev.result || '')) { /* the cw_limit notice explains it */ }
+      else if (ev.is_error || (ev.subtype && ev.subtype !== 'success')) notice(s, `Claude stopped: ${ev.subtype === 'error_max_turns' ? 'reached the turn limit' : ev.result || ev.subtype || 'error'}`, 'err')
       else {
         const parts = []
         if (ev.duration_ms) parts.push(`${(ev.duration_ms / 1000).toFixed(ev.duration_ms < 10000 ? 1 : 0)} s`)

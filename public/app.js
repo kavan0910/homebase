@@ -117,9 +117,27 @@ function renderLanes() {
   }
 }
 
+/* Usage-limit pause: the server sets status 'limited', summary.limitedUntil (epoch ms or null) and summary.held. */
+const clockTime = ms => new Date(ms).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+function untilText(ms) {
+  if (!ms) return 'when the limit resets'
+  const d = new Date(ms), now = new Date()
+  const sameDay = d.toDateString() === now.toDateString()
+  const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toDateString() === d.toDateString()
+  return `at ${clockTime(ms)}${sameDay ? '' : tomorrow ? ' tomorrow' : ` on ${d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })}`}`
+}
+function inText(ms) {
+  const m = Math.round((ms - Date.now()) / 60000)
+  if (!ms || m <= 0) return ''
+  return m < 60 ? `in ${m} min` : `in ${Math.floor(m / 60)} h ${m % 60 ? `${m % 60} min` : ''}`.trim()
+}
+const heldText = n => n ? `${n} message${n > 1 ? 's' : ''} waiting to send` : ''
+function limitLine(sum) { return `Usage limit reached, continues ${untilText(sum.limitedUntil)}` }
+
 function activityText(s) {
   const st = s.summary.pending ? 'waiting' : s.summary.status
   if (st === 'waiting') return 'Needs your answer'
+  if (st === 'limited') return s.summary.limitedUntil ? `Paused until ${clockTime(s.summary.limitedUntil)}` : 'Paused until the limit resets'
   if (st === 'starting') return 'Starting…'
   if (st === 'running') return s.activity || 'Working…'
   if (st === 'closed') return 'Ended'
@@ -137,7 +155,7 @@ function renderRecent() {
   box.replaceChildren()
   const past = (state.all?.past || []).filter(p => state.recentScope === 'all' || p.app).slice(0, 24)
   if (!past.length) {
-    box.append(h('div', { class: 'recent-empty' }, state.recentScope === 'app' ? 'Sessions you start here will show up here.' : 'No past sessions yet.'))
+    box.append(h('div', { class: 'recent-empty' }, state.recentScope === 'app' ? 'Sessions you start in Homebase show up here once they end.' : 'No past sessions yet.'))
     return
   }
   // grouped by day, newest first
@@ -432,7 +450,7 @@ function connect(s) {
         if (!st.unlocked) return showLock()
         const list = await api('/api/sessions')
         if (!list.find(x => x.id === s.id)) {
-          notice(s, 'The server restarted, so this session stopped. Find it under Recent to continue.', 'err')
+          notice(s, 'The server restarted, so this session stopped. Find it under History to continue.', 'err')
           updateSummary(s, { status: 'closed', pending: 0 })
           return
         }
@@ -451,6 +469,16 @@ function updateSummary(s, sum) {
   s.root.dataset.status = status
   $('.s-mode', s.root).value = permissionMode
   const busy = status === 'running' || status === 'waiting' || status === 'starting'
+  // limited: the composer stays usable; what you send is held and delivered when the limit resets
+  const limited = status === 'limited'
+  const held = $('.held', s.root)
+  if (held) {
+    held.hidden = !limited
+    if (limited) held.replaceChildren(...[
+      h('span', { class: 'held-glyph', 'aria-hidden': 'true' }),
+      h('span', { class: 'held-text' }, h('b', {}, `Paused at the usage limit.`), ` Claude continues ${untilText(s.summary.limitedUntil)}${inText(s.summary.limitedUntil) ? ` (${inText(s.summary.limitedUntil)})` : ''}. Messages you send now go out then.`),
+      s.summary.held ? h('span', { class: 'held-n' }, heldText(s.summary.held)) : null].filter(Boolean))
+  }
   const hasText = Boolean(s.textarea.value.trim() || s.images.length)
   $('.stop', s.root).hidden = !busy || hasText
   $('.send', s.root).hidden = busy && !hasText
@@ -467,9 +495,11 @@ function updateSummary(s, sum) {
   else if ([...sel.options].some(o => o.value === 'default')) sel.value = 'default'
   const ended = status === 'closed' || status === 'error'
   s.textarea.disabled = ended
-  s.textarea.placeholder = ended ? 'This session has ended. Continue it from Recent.' : isPhone() ? 'Ask Claude, or type /' : 'Ask Claude, or type / for commands'
+  s.textarea.placeholder = ended ? 'This session has ended. Continue it from History.' : limited ? (s.summary.limitedUntil ? `Sends at ${clockTime(s.summary.limitedUntil)}` : 'Sends when the limit resets') : 'Ask Claude, or type /'
   if (status === 'idle' && s.prevStatus === 'running') s.lastDone = Date.now()
+  const changed = s.prevStatus !== undefined && s.prevStatus !== status
   s.prevStatus = status
+  if (changed && window.WS?.refreshStatuses && WS.state?.spaces) WS.refreshStatuses() // pane and tab labels follow at once
   renderLanes()
   renderPhonebar()
 }
@@ -534,9 +564,11 @@ function toolCard(s, block, parentId) {
   const el = h('details', { class: 'tool' + (isAgent ? ' agent' : ''), open: isAgent || block.name === 'TodoWrite' ? true : null },
     h('summary', {}, icon(TOOL_ICONS[block.name] || 'tool', 'tool-icon'),
       h('span', { class: 'tool-name' }, isAgent ? 'Agent' : block.name),
-      h('span', { class: 'tool-sum' }, toolSummary(block.name, block.input)),
-      block.input?.file_path || block.input?.notebook_path ? h('button', { class: 'tool-open', type: 'button', 'data-path': block.input.file_path || block.input.notebook_path, 'aria-label': 'Open file', title: 'Open file' }, icon('file')) : null),
+      h('span', { class: 'tool-sum' }, toolSummary(block.name, block.input))),
     h('div', { class: 'tool-body' }))
+  // the open-file button sits beside the summary, not inside it (a button inside <summary> is a nested control)
+  const fp = block.input?.file_path || block.input?.notebook_path
+  const row = h('div', { class: 'tool-row' }, el, fp ? h('button', { class: 'tool-open', type: 'button', 'data-path': fp, 'aria-label': `Open ${shortPath(fp)}`, title: 'Open file' }, icon('file')) : null)
   const body = $('.tool-body', el)
   if (block.name === 'TodoWrite') body.append(renderTodos(block.input))
   else if (block.name === 'Edit' && block.input?.old_string != null) {
@@ -546,7 +578,7 @@ function toolCard(s, block, parentId) {
   } else if (!isAgent) body.append(h('pre', {}, block.name === 'Bash' ? String(block.input?.command ?? '') : JSON.stringify(block.input, null, 2)))
   else body.append(h('pre', {}, String(block.input?.prompt ?? '').slice(0, 4000)))
   s.tools.set(block.id, { el, name: block.name })
-  put(s, el, parentId)
+  put(s, row, parentId)
   if (!parentId) { s.activity = `${TOOL_VERBS[block.name] || block.name}: ${toolSummary(block.name, block.input)}`.slice(0, 120); renderLanes(); renderPhonebar() }
 }
 
@@ -638,6 +670,20 @@ function handleEvent(s, ev) {
     case 'cw_init': s.init = ev.init; if (s.catalog) setCatalog(s, s.catalog); return updateSummary(s, ev.summary)
     case 'cw_catalog': return setCatalog(s, ev.catalog)
     case 'cw_error': return notice(s, ev.error, 'err')
+    case 'cw_limit': {
+      // the summary from cw_hello / cw_status is the source of truth; a replayed cw_limit never lowers the held count
+      const sum = {}
+      if (!ev.resuming) {
+        sum.limitedUntil = ev.until ?? s.summary.limitedUntil ?? null
+        sum.held = Math.max(Number(ev.held) || 0, Number(s.summary.held) || 0)
+        if (!ev.history) sum.status = 'limited'
+      }
+      if (!ev.history || !s.limitNoted) append(s, h('div', { class: 'notice limit' + (ev.resuming ? ' resumed' : '') }, ev.resuming
+        ? `The usage limit reset. Claude is continuing${ev.held ? ` and sending your ${ev.held} held message${ev.held > 1 ? 's' : ''}` : ''}.`
+        : `${limitLine(sum)}. It picks up on its own.`))
+      s.limitNoted = !ev.resuming
+      return updateSummary(s, sum)
+    }
     case 'cw_note': return notice(s, ev.text)
     case 'cw_delta': {
       if (ev.parent_tool_use_id) return
@@ -721,9 +767,10 @@ function askCard(s, ev) {
       const opts = h('div', { class: 'q-opts' })
       for (const o of q.options || []) {
         opts.append(h('button', {
-          class: 'q-opt', type: 'button', 'data-label': o.label, onclick: e => {
+          class: 'q-opt', type: 'button', 'data-label': o.label, 'data-multi': q.multiSelect ? '' : null, 'aria-pressed': 'false', onclick: e => {
             if (q.multiSelect) { e.currentTarget.classList.toggle('sel'); answers[q.question] = $$('.sel', opts).map(b => b.dataset.label).join(', ') }
             else { $$('.sel', opts).forEach(b => b.classList.remove('sel')); e.currentTarget.classList.add('sel'); answers[q.question] = o.label }
+            $$('.q-opt', opts).forEach(b => b.setAttribute('aria-pressed', String(b.classList.contains('sel'))))
           },
         }, h('b', {}, o.label), o.description ? h('span', {}, o.description) : null))
       }
@@ -752,6 +799,8 @@ function askCard(s, ev) {
         h('button', { class: 'btn primary', onclick: () => answer({ decision: 'allow' }) }, isPlan ? 'Start' : 'Allow')))
     card.dataset.label = `${ev.toolName} ${toolSummary(ev.toolName, ev.input)}`.slice(0, 100)
   }
+  card.dataset.tool = ev.toolName || ''
+  card.dataset.at = String(Date.now())
   s.asks.set(ev.reqId, card)
   s.dock.append(card)
   renderLanes(); renderPhonebar()
@@ -1094,7 +1143,7 @@ async function openAdmin() {
     wifiSection(a.wifi, a.wifiDevice),
     h('section', { class: 'adm' },
       h('h3', {}, 'Sessions'),
-      h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, `${state.sessions.size} running`), h('small', {}, 'Ending a session stops Claude. You can continue it later from Recent.')),
+      h('div', { class: 'row' }, h('div', { class: 'label' }, h('b', {}, `${state.sessions.size} running`), h('small', {}, 'Ending a session stops Claude. You can continue it later from History.')),
         h('button', { class: 'btn danger', disabled: state.sessions.size ? null : true, onclick: async () => { if (!confirm('End every running session?')) return; await api('/api/admin/end-all', { method: 'POST' }); location.reload() } }, 'End all'))),
     h('section', { class: 'adm' },
       h('h3', {}, 'Access'),
@@ -1147,7 +1196,7 @@ $('#recent-scope').addEventListener('click', e => {
   if (!b) return
   state.recentScope = b.dataset.scope
   localStorage.setItem('cw-recent', state.recentScope)
-  $$('#recent-scope button').forEach(x => x.classList.toggle('on', x === b))
+  $$('#recent-scope button').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-checked', String(x === b)) })
   renderRecent()
 })
 setInterval(() => { renderLanes(); renderRecent() }, 60000)
@@ -1157,7 +1206,7 @@ async function boot() {
     const st = await fetch('/api/lock/status').then(r => r.json())
     if (!st.unlocked) return showLock()
     state.recentScope = localStorage.getItem('cw-recent') || 'app'
-    $$('#recent-scope button').forEach(x => x.classList.toggle('on', x.dataset.scope === state.recentScope))
+    $$('#recent-scope button').forEach(x => { x.classList.toggle('on', x.dataset.scope === state.recentScope); x.setAttribute('aria-checked', String(x.dataset.scope === state.recentScope)) })
     $('#app').hidden = false
     await loadProjects()
     const existing = await api('/api/sessions')

@@ -5,7 +5,7 @@
 const WS = (() => {
   const W = { spaces: [], activeSpace: null, terms: new Map(), mounts: new Map(), focused: null, zoom: null, programs: [], pending: null, ctrl: false }
   const uid = () => Math.random().toString(36).slice(2, 10)
-  const ORDER = { waiting: 0, done: 1, working: 2, starting: 2, idle: 3, exited: 4, closed: 4, error: 4 }
+  const ORDER = { waiting: 0, done: 1, working: 2, running: 2, starting: 2, limited: 3, idle: 4, exited: 5, closed: 5, error: 5 }
   let saveTimer = null
 
   /* ---------------- persistence ---------------- */
@@ -72,7 +72,12 @@ const WS = (() => {
     const ps = isPhone() ? panesOf(t.root).filter(p => p.id === (t.focus || panesOf(t.root)[0]?.id)) : panesOf(t.root)
     return ps.some(p => p.kind === kind && p.ref === ref)
   }
-  const STATUS_TEXT = { waiting: 'Needs you', done: 'Done', working: 'Working', starting: 'Starting', idle: 'Idle', exited: 'Exited', closed: 'Ended', error: 'Error' }
+  const STATUS_TEXT = { waiting: 'Needs you', done: 'Done', working: 'Working', running: 'Working', starting: 'Starting', limited: 'Paused', idle: 'Idle', exited: 'Exited', closed: 'Ended', error: 'Error' }
+  // the word shown next to a pane or tab; a paused session also says when it continues
+  function statusWord(st, ref) {
+    if (st === 'limited') { const s = state.sessions.get(ref); return `Paused until ${s?.summary.limitedUntil ? clockTime(s.summary.limitedUntil) : 'the limit resets'}` }
+    return STATUS_TEXT[st] || ''
+  }
 
   /* ---------------- inbox ---------------- */
   function agents() {
@@ -90,15 +95,13 @@ const WS = (() => {
     if (!list.length) box.append(h('div', { class: 'lanes-empty' }, 'No agents running. Open a project to start one.'))
     const cur = W.focused
     // grouped by what they need from you; each carries its window number from the house on Home
-    const GROUP = st => st === 'waiting' ? 'Needs you' : (st === 'running' || st === 'working' || st === 'starting') ? 'Working' : (st === 'error' || st === 'exited' || st === 'closed') ? 'Stopped' : 'Idle'
+    const GROUP = st => st === 'waiting' ? 'Needs you' : st === 'done' ? 'Finished' : (st === 'running' || st === 'working' || st === 'starting') ? 'Working' : st === 'limited' ? 'Paused' : (st === 'error' || st === 'exited' || st === 'closed') ? 'Stopped' : 'Idle'
     let group = null
     for (const a of list) {
       const g = GROUP(a.status)
       if (g !== group) { group = g; box.append(h('div', { class: 'lane-group', 'data-group': g }, g)) }
       const isCur = cur && cur.kind === a.kind && cur.ref === a.ref
-      const n = window.HB?.windowNumber?.(a.ref)
-      box.append(h('button', { class: 'lane' + (isCur ? ' active' : ''), 'data-status': a.status, 'data-ref': a.ref, 'data-kind': a.kind, title: `${a.title} (${a.kind === 'chat' ? 'Claude session' : 'terminal'})`, onclick: () => { reveal(a.kind, a.ref); closeRail() } },
-        h('span', { class: 'lane-win', 'aria-hidden': 'true' }, n ? `W${n}` : ''),
+      box.append(h('button', { class: 'lane' + (isCur ? ' active' : ''), 'data-status': a.status, 'data-ref': a.ref, 'data-kind': a.kind, 'aria-current': isCur ? 'true' : null, title: `${a.title} (${a.kind === 'chat' ? 'Claude session' : 'terminal'})`, onclick: () => { reveal(a.kind, a.ref); closeRail() } },
         h('span', { class: 'status-dot', role: 'img', 'aria-label': STATUS_TEXT[a.status] || a.status }),
         h('span', { class: 'lane-name' }, a.title, h('span', { class: 'lane-kind', 'aria-label': a.kind === 'chat' ? 'Claude session' : 'terminal' }, icon(a.kind === 'chat' ? 'spark' : 'term'))),
         h('span', { class: 'lane-activity' }, a.kind === 'chat' ? a.detail : `${W.terms.get(a.ref)?.command || STATUS_TEXT[a.status] || a.status} · ${projectName(a.cwd)}`)))
@@ -119,8 +122,8 @@ const WS = (() => {
       for (const t of sp.tabs) {
         const sts = panesOf(t.root).map(paneStatus)
         const st = sts.sort((a, b) => (ORDER[a] ?? 5) - (ORDER[b] ?? 5))[0] || 'idle'
-        const el = h('div', { class: 'tab' + (t.id === sp.activeTab ? ' active' : ''), role: 'tab', 'data-status': st, 'aria-selected': String(t.id === sp.activeTab) },
-          h('button', { class: 'tab-main', title: STATUS_TEXT[st] ? `${t.name} · ${STATUS_TEXT[st]}` : t.name, onclick: () => { sp.activeTab = t.id; save(); render() }, ondblclick: () => renameTab(t) }, h('span', { class: 'status-dot', role: 'img', 'aria-label': STATUS_TEXT[st] || st }), h('span', { class: 'tab-name' }, t.name)),
+        const el = h('div', { class: 'tab' + (t.id === sp.activeTab ? ' active' : ''), 'data-status': st },
+          h('button', { class: 'tab-main', 'aria-current': t.id === sp.activeTab ? 'true' : null, title: STATUS_TEXT[st] ? `${t.name} · ${STATUS_TEXT[st]}` : t.name, onclick: () => { sp.activeTab = t.id; save(); render() }, ondblclick: () => renameTab(t) }, h('span', { class: 'status-dot', role: 'img', 'aria-label': STATUS_TEXT[st] || st }), h('span', { class: 'tab-name' }, t.name)),
           h('button', { class: 'tab-x', 'aria-label': `Close ${t.name}`, onclick: () => closeTab(sp, t) }, icon('x')))
         bar.append(el)
       }
@@ -131,10 +134,13 @@ const WS = (() => {
     const waitingElsewhere = agents().filter(a => a.status === 'waiting' && !(fp && a.kind === fp.kind && a.ref === fp.ref)).length
     const st = $('.pt-status')
     const parts = []
-    if (fp && STATUS_TEXT[paneStatus(fp)]) parts.push(STATUS_TEXT[paneStatus(fp)])
-    if (waitingElsewhere) parts.push(`${waitingElsewhere} ${fp ? 'other' + (waitingElsewhere > 1 ? 's' : '') : ''} need${waitingElsewhere > 1 || !fp ? '' : 's'} you`.replace(/\s+/g, ' '))
+    if (fp && STATUS_TEXT[paneStatus(fp)]) parts.push(statusWord(paneStatus(fp), fp.ref))
+    if (waitingElsewhere && !fp) parts.push(`${waitingElsewhere} need${waitingElsewhere > 1 ? '' : 's'} you`)
     st.textContent = parts.join(' · ')
-    st.dataset.status = (fp && paneStatus(fp) === 'waiting') || waitingElsewhere ? 'waiting' : ''
+    st.dataset.status = fp ? paneStatus(fp) : waitingElsewhere ? 'waiting' : ''
+    // on a phone, sessions waiting elsewhere show as a count on the Back button
+    const back = $('#hb-back')
+    if (back) { back.dataset.badge = fp && waitingElsewhere ? String(waitingElsewhere) : ''; back.setAttribute('aria-label', fp && waitingElsewhere ? `Back to Home, ${waitingElsewhere} other session${waitingElsewhere > 1 ? 's' : ''} need${waitingElsewhere > 1 ? '' : 's'} you` : 'Back to Home') }
     renderInbox()
   }
 
@@ -198,7 +204,7 @@ const WS = (() => {
       isPhone() && panes.length > 1
         ? (() => { const sel = h('select', { class: 'pane-switch', 'aria-label': 'Switch pane' }, panes.map(x => h('option', { value: x.id, selected: x.id === p.id ? true : null }, paneTitle(x)))); sel.addEventListener('change', () => { t.focus = sel.value; save(); render() }); return sel })()
         : h('span', { class: 'pane-title', title: p.cwd ? shortPath(p.cwd) : '' }, paneTitle(p)),
-      h('span', { class: 'pane-status' }, p.kind === 'diff' ? '' : STATUS_TEXT[st] || ''),
+      h('span', { class: 'pane-status' }, p.kind === 'diff' ? '' : statusWord(st, p.ref)),
       p.kind === 'term' && W.terms.get(p.ref)?.command ? h('code', { class: 'pane-sub', title: W.terms.get(p.ref).command }, W.terms.get(p.ref).command) : null,
       h('span', { class: 'pane-tools' },
         p.kind === 'chat' ? h('button', { class: 'icon-btn sm pane-more', title: 'Session settings', 'aria-label': 'Session settings', 'aria-expanded': 'false', onclick: e => { const pane = e.currentTarget.closest('.pane'); const on = pane.classList.toggle('tools-open'); e.currentTarget.setAttribute('aria-expanded', String(on)) } }, moreIcon()) : null,
@@ -323,7 +329,7 @@ const WS = (() => {
     }
     if (!m) {
       const el = h('div', { class: 'xterm-host' })
-      const term = new Terminal({ fontFamily: cssVar('--mono'), fontSize: isPhone() ? 12.5 : 13, lineHeight: 1.3, cursorBlink: true, allowProposedApi: true, scrollback: 5000, theme: termTheme(), macOptionIsMeta: true })
+      const term = new Terminal({ fontFamily: cssVar('--mono'), fontSize: isPhone() ? 12.5 : 13, lineHeight: 1.3, cursorBlink: true, allowProposedApi: true, scrollback: 5000, theme: termTheme(), macOptionIsMeta: true, minimumContrastRatio: 4.5 })
       const fit = new FitAddon.FitAddon()
       term.loadAddon(fit)
       term.open(el)
@@ -477,7 +483,7 @@ const WS = (() => {
     if (!box.hidden) return closePalette()
     closeRail(); $('#chooser').hidden = true
     const input = h('input', { class: 'pal-input', placeholder: 'Jump to an agent, space, tab or action…', autocomplete: 'off', spellcheck: 'false', 'aria-label': 'Command' })
-    const list = h('div', { class: 'pal-list', role: 'listbox' })
+    const list = h('div', { class: 'pal-list', role: 'listbox', 'aria-label': 'Results' })
     box.replaceChildren(h('div', { class: 'pal-card' }, input, list))
     box.hidden = false
     input.focus()
@@ -711,7 +717,7 @@ const WS = (() => {
       if (!loc) continue
       const st = paneStatus(loc.pane)
       el.dataset.status = st
-      const s = $('.pane-status', el); if (s) s.textContent = STATUS_TEXT[st] || ''
+      const s = $('.pane-status', el); if (s) s.textContent = statusWord(st, loc.pane.ref)
       const tt = $('.pane-title', el); if (tt) tt.textContent = paneTitle(loc.pane)
     }
     renderChrome()
@@ -768,7 +774,7 @@ const WS = (() => {
   new MutationObserver(() => { for (const m of W.mounts.values()) m.term.options.theme = termTheme() }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
   window.addEventListener('resize', () => requestAnimationFrame(fitAll))
 
-  return { init, render, renderInbox, renderChrome, agents, STATUS_TEXT, revealChat, reveal, placeChat, removeRef, noteSdkId, openSpace, openChooser, openPalette, newWorktree, state: W }
+  return { init, render, renderInbox, renderChrome, refreshStatuses, agents, STATUS_TEXT, statusWord, revealChat, reveal, placeChat, removeRef, noteSdkId, openSpace, openChooser, openPalette, newWorktree, state: W }
 })()
 window.WS = WS
 

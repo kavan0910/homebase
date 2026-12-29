@@ -193,6 +193,7 @@
   }
   function rowDetail(a) {
     if (a.kind === 'term') return WS.state.terms.get(a.ref)?.command || a.detail
+    if (!state.sessions.has(a.ref)) return a.detail
     if (/^Ready in /.test(a.detail || '')) return 'Waiting for your next message'
     const s = state.sessions.get(a.ref)
     if (a.status === 'limited') {
@@ -206,7 +207,7 @@
     return h('button', { class: 'row', 'data-status': a.status, 'data-ref': a.ref, 'data-kind': a.kind, onclick: () => open(a), 'aria-label': `${a.title}, ${word || a.status}. ${rowDetail(a)}` },
       h('span', { class: 'glyph', 'data-status': a.status, 'aria-hidden': 'true' }),
       h('span', { class: 'row-main', 'aria-hidden': 'true' },
-        h('b', {}, a.title, a.kind === 'term' ? h('span', { class: 'kind-tag' }, 'terminal') : null),
+        h('b', {}, a.title, a.kind === 'term' ? h('span', { class: 'kind-tag' }, 'terminal') : null, a.pinned ? h('span', { class: 'kind-tag' }, 'pinned') : null),
         h('small', {}, a.status === 'limited' ? segs(rowParts(a)) : rowDetail(a)),
         a.status === 'limited' && state.sessions.get(a.ref)?.summary.held ? h('small', { class: 'row-held' }, heldText(state.sessions.get(a.ref).summary.held)) : null),
       a.kind === 'chat' && a.status !== 'limited' ? trace(a) : null,
@@ -225,7 +226,7 @@
     list.replaceChildren(...items.map(make))
     if (keepFocus) list.querySelector(`[data-ref="${CSS.escape(keepFocus)}"] button, [data-ref="${CSS.escape(keepFocus)}"]`)?.focus({ preventScroll: true })
   }
-  const sigOf = a => [a.ref, a.status, a.title, rowDetail(a), steps(a.ref).map(x => x.st[0]).join('')].join('~')
+  const sigOf = a => [a.ref, a.status, a.title, a.pinned, rowDetail(a), steps(a.ref).map(x => x.st[0]).join('')].join('~')
   const needSig = a => { const ask = askOf(a); return [a.ref, a.title, ask?.textContent?.length || 0, ask?.querySelectorAll('.q-opt').length || 0].join('~') }
 
   // The big number ticks to its new value.
@@ -251,7 +252,8 @@
     const paused = list.filter(a => a.status === 'limited')
     const done = list.filter(a => a.status === 'done' || (a.status === 'idle' && a.kind === 'chat' && state.sessions.get(a.ref)?.lastDone)).slice(0, 5)
     const doneSet = new Set(done.map(a => a.ref))
-    const other = list.filter(a => !needs.includes(a) && !working.includes(a) && !paused.includes(a) && !doneSet.has(a.ref))
+    // pinned ones first, so the short list never leaves them out
+    const other = list.filter(a => !needs.includes(a) && !working.includes(a) && !paused.includes(a) && !doneSet.has(a.ref)).sort((a, b) => b.pinned - a.pinned)
 
     // the statement: the one number that matters right now, in plain words
     const n = el => el.length

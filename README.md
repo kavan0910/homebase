@@ -5,6 +5,7 @@ Claude Code in your browser, on any of your devices, privately over Tailscale.
 - **File tree** for every project under your workspace roots, with a file viewer.
 - **Chat with full Claude Code**: same tools, CLAUDE.md, settings, hooks, MCP servers, **skills**, **subagents** and **slash commands** as the CLI (built on the Claude Agent SDK, using your existing Claude Code login).
 - **Parallel sessions** as tabs, each in its own folder, streaming at the same time.
+- **Pin** a session (the pin beside it in the sidebar, or in its header): closing its tab leaves it running, and it stays in the sidebar on every device. If it stops, opening it continues the chat, or starts the terminal's program again.
 - **Permission prompts** (Allow / Always allow / Deny), `AskUserQuestion` answers, plan approval, Stop button, per-session permission mode and model switch.
 - **History**: resume any past Claude Code session for a project (including ones started in the terminal).
 - Works on a phone (add it to the home screen).

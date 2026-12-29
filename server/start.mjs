@@ -11,6 +11,7 @@ import { transcribe } from './voice.mjs'
 import { Lock } from './lock.mjs'
 import { Lan, pairPage } from './lan.mjs'
 import { TerminalManager, availablePrograms } from './terminals.mjs'
+import { Pins } from './pins.mjs'
 import { WebSocketServer } from 'ws'
 import * as Git from './git.mjs'
 import { writeFile as writeFileAsync } from 'node:fs/promises'
@@ -39,6 +40,7 @@ const lan = new Lan(join(APP_DIR, 'data'))
 // A paired Wi-Fi device has already proven itself with the access code (Face ID needs HTTPS, which Wi-Fi access doesn't have).
 const unlocked = req => req.wifi === true || lock.allows(req)
 const terminals = new TerminalManager()
+const pins = new Pins(join(APP_DIR, 'data'), manager, terminals)
 const LAYOUT_FILE = join(APP_DIR, 'data', 'layout.json')
 // Remember which Claude Code sessions were started from this app, so "Recent" can show them first.
 const APP_SESSIONS_FILE = join(APP_DIR, 'data', 'app-sessions.json')
@@ -59,6 +61,8 @@ async function insideRoots(p) {
   throw httpErr(403, 'outside the workspace')
 }
 
+// Unpin first: closing a tab, on this device or another, must never stop a pinned session.
+function notPinned(kind, ref) { if (pins.has(kind, ref)) throw httpErr(409, 'This session is pinned. Unpin it to end it.') }
 function httpErr(status, message) { const e = new Error(message); e.status = status; return e }
 
 function send(res, status, body, headers = {}) {
@@ -256,9 +260,31 @@ async function api(req, res, url) {
   if (tm) {
     const t = terminals.get(tm[1])
     if (!t) throw httpErr(404, 'no such terminal')
-    if (!tm[2] && method === 'DELETE') { terminals.close(t.id); return send(res, 200, { ok: true }) }
+    if (!tm[2] && method === 'DELETE') { notPinned('term', t.id); terminals.close(t.id); return send(res, 200, { ok: true }) }
     if (tm[2] === 'rename' && method === 'POST') { t.title = String((await readJson(req)).title || t.title).slice(0, 60); return send(res, 200, t.summary()) }
     if (tm[2] === 'viewed' && method === 'POST') { t.markViewed(); return send(res, 200, t.summary()) }
+    throw httpErr(405, 'method not allowed')
+  }
+
+  // ---- pinned sessions ----
+  if (pathname === '/api/pins') {
+    if (method === 'GET') return send(res, 200, pins.list())
+    if (method === 'POST') {
+      const b = await readJson(req)
+      if (!pins.add(b.kind === 'chat' ? 'chat' : 'term', String(b.ref))) throw httpErr(404, 'that session is not running')
+      return send(res, 201, pins.list())
+    }
+  }
+  const pm = pathname.match(/^\/api\/pins\/([0-9a-f-]{36})(\/open)?$/)
+  if (pm) {
+    const pin = pins.pins.find(p => p.id === pm[1])
+    if (!pin) throw httpErr(404, 'no longer pinned')
+    if (!pm[2] && method === 'DELETE') { pins.remove(pin.id); return send(res, 200, pins.list()) }
+    if (pm[2] && method === 'POST') {
+      await insideRoots(pin.cwd).catch(e => { throw e.status === 404 ? httpErr(404, `The folder ${pin.cwd} no longer exists.`) : e })
+      const x = pins.open(pin)
+      return send(res, 200, { kind: pin.kind, session: x.summary(), pins: pins.list() })
+    }
     throw httpErr(405, 'method not allowed')
   }
 
@@ -280,7 +306,9 @@ async function api(req, res, url) {
     const b = await readJson(req)
     const path = await insideRoots(b.path)
     for (const t of terminals.list()) if (t.cwd === path || t.cwd.startsWith(path + sep)) terminals.close(t.id)
-    return send(res, 200, await Git.removeWorktree(path, Boolean(b.force)))
+    const removed = await Git.removeWorktree(path, Boolean(b.force))
+    pins.removeUnder(path)
+    return send(res, 200, removed)
   }
 
   // ---- layout (spaces, tabs, splits) ----
@@ -303,7 +331,7 @@ async function api(req, res, url) {
     res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
     let last = ''
     const tick = () => {
-      const snap = JSON.stringify({ type: 'agents', terminals: terminals.list(), sessions: manager.list() })
+      const snap = JSON.stringify({ type: 'agents', terminals: terminals.list(), sessions: manager.list(), pins: pins.list() })
       if (snap !== last) { last = snap; res.write(`data: ${snap}\n\n`) }
     }
     tick()
@@ -356,6 +384,7 @@ async function api(req, res, url) {
       const cwd = await insideRoots(b.cwd)
       if (!(await stat(cwd)).isDirectory()) throw httpErr(400, 'cwd must be a folder')
       const s = manager.create({ cwd, model: b.model, permissionMode: b.permissionMode, resume: b.resume, fork: b.fork, title: b.title })
+      pins.adopt(s)
       return send(res, 201, s.summary())
     }
   }
@@ -364,7 +393,7 @@ async function api(req, res, url) {
   if (m) {
     const s = sessionOr404(m[1])
     const action = m[2]
-    if (!action && method === 'DELETE') { manager.close(s.id); return send(res, 200, { ok: true }) }
+    if (!action && method === 'DELETE') { notPinned('chat', s.id); manager.close(s.id); return send(res, 200, { ok: true }) }
     if (action === 'events' && method === 'GET') {
       res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive', 'x-accel-buffering': 'no' })
       const after = Number(url.searchParams.get('after') || 0)
@@ -487,6 +516,6 @@ server.listen(PORT, '127.0.0.1', () => {
   syncLan()
 })
 
-const shutdown = () => { for (const s of manager.list()) manager.close(s.id); terminals.closeAll(); process.exit(0) }
+const shutdown = () => { pins.list(); for (const s of manager.list()) manager.close(s.id); terminals.closeAll(); process.exit(0) }
 process.on('SIGTERM', shutdown)
 process.on('SIGINT', shutdown)

@@ -14,6 +14,7 @@ function h(tag, attrs = {}, ...kids) {
   return el
 }
 const PATHS = {
+  pin: 'M9 4h6l-1 6 3.5 3.5h-11L10 10zM12 13.5V20',
   chev: 'M9 6l6 6-6 6', plus: 'M12 5v14M5 12h14', x: 'M6 6l12 12M18 6L6 18', check: 'M5 12.5l4.5 4.5L19 7.5',
   file: 'M7 3h7l5 5v13H7zM14 3v5h5',
   clip: 'M20.5 11.5l-8.2 8.2a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4l7.8-7.8',
@@ -421,7 +422,9 @@ function renderPhonebar() {
 async function endSession(id) {
   const s = state.sessions.get(id)
   if (!s) return
-  if ((s.summary.status === 'running' || s.summary.pending) && !confirm('Claude is still working in this session. End it anyway?')) return
+  const pinned = window.WS?.pinOf('chat', id)
+  if (pinned ? !confirm('This session is pinned. Unpin it and end it?') : (s.summary.status === 'running' || s.summary.pending) && !confirm('Claude is still working in this session. End it anyway?')) return
+  if (pinned && !(await WS.togglePin('chat', id))) return
   try { await api(`/api/sessions/${id}`, { method: 'DELETE' }) } catch {}
   s.es?.close()
   s.root.remove()

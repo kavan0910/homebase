@@ -414,6 +414,8 @@ export class SessionManager {
     return s
   }
   get(id) { return this.sessions.get(id) }
+  /** A conversation can only be resumed once it has a first message; before that nothing is stored. */
+  canResume(id) { return Boolean(id && transcriptPath(id)) }
   list() { return [...this.sessions.values()].map(s => s.summary()).sort((a, b) => b.createdAt - a.createdAt) }
   close(id) {
     const s = this.sessions.get(id)

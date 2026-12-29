@@ -3,7 +3,7 @@
    Also: the inbox (every agent, sorted by who needs you), notifications, and the phone key bar. */
 
 const WS = (() => {
-  const W = { spaces: [], activeSpace: null, terms: new Map(), mounts: new Map(), focused: null, zoom: null, programs: [], pending: null, ctrl: false }
+  const W = { spaces: [], activeSpace: null, terms: new Map(), mounts: new Map(), focused: null, zoom: null, programs: [], pins: [], pending: null, ctrl: false }
   const uid = () => Math.random().toString(36).slice(2, 10)
   const ORDER = { waiting: 0, done: 1, working: 2, running: 2, starting: 2, limited: 3, idle: 4, exited: 5, closed: 5, error: 5 }
   let saveTimer = null
@@ -79,18 +79,69 @@ const WS = (() => {
     return STATUS_TEXT[st] || ''
   }
 
+  /* ---------------- pinned sessions ----------------
+     The server keeps the list. Closing the tab of a pinned session only puts it away; it goes on running, and if it
+     does stop (it exited, or the Mac restarted) its place in the sidebar stays and opening it starts it again. */
+  const pinOf = (kind, ref) => W.pins.find(p => p.kind === kind && p.ref === ref)
+  function setPins(pins) {
+    let moved = false
+    for (const p of pins) {
+      const was = W.pins.find(x => x.id === p.id)
+      if (!was || was.ref === p.ref) continue
+      // started again as a new session: panes that showed the old one follow it
+      for (let loc; (loc = findPane(x => x.kind === p.kind && x.ref === was.ref));) { loc.pane.ref = p.ref; moved = true }
+      if (p.kind === 'chat') { const s = state.sessions.get(was.ref); s?.es?.close(); s?.root.remove(); state.sessions.delete(was.ref) } else W.terms.delete(was.ref)
+    }
+    W.pins = pins
+    if (moved) { save(); render() }
+  }
+  async function togglePin(kind, ref) {
+    const pin = pinOf(kind, ref)
+    try {
+      setPins(pin ? await api(`/api/pins/${pin.id}`, { method: 'DELETE' }) : await api('/api/pins', { method: 'POST', body: { kind, ref } }))
+      refreshStatuses()
+      return true
+    } catch (e) { if (!(e instanceof LockedError)) alert(`Couldn't ${pin ? 'unpin' : 'pin'} it: ${e.message}`); return false }
+  }
+  const opening = new Set()
+  async function openPin(pin) {
+    if (opening.has(pin.id)) return
+    opening.add(pin.id)
+    try {
+      const r = await api(`/api/pins/${pin.id}/open`, { method: 'POST' })
+      if (r.kind === 'chat') attachSession(r.session); else W.terms.set(r.session.id, r.session)
+      setPins(r.pins)
+      showRef(r.kind, r.session.id)
+    } catch (e) { if (!(e instanceof LockedError)) alert(`Couldn't open it: ${e.message}`) } finally { opening.delete(pin.id) }
+  }
+  function pinButton(kind, ref, title, cls) {
+    const on = Boolean(pinOf(kind, ref))
+    const b = h('button', { class: cls, title: on ? 'Unpin' : 'Pin: keep it running and in the sidebar', 'aria-label': `Pin ${title}`, 'aria-pressed': String(on), onclick: async () => {
+      const inLanes = Boolean(b.closest('#lanes'))
+      await togglePin(kind, ref)
+      // the list was redrawn: keep the keyboard where it was
+      if (inLanes) $(`#lanes .lane-pin[data-ref="${CSS.escape(ref)}"]`)?.focus({ preventScroll: true })
+    }, 'data-ref': ref }, icon('pin'))
+    return b
+  }
+
   /* ---------------- inbox ---------------- */
   function agents() {
     const out = []
     for (const s of state.sessions.values()) out.push({ kind: 'chat', ref: s.id, title: s.summary.title, cwd: s.summary.cwd, status: chatStatus(s), detail: activityText(s), at: s.summary.createdAt })
     for (const t of W.terms.values()) out.push({ kind: 'term', ref: t.id, title: t.title, cwd: t.cwd, status: t.status, detail: `${STATUS_TEXT[t.status] || t.status} in ${projectName(t.cwd)}`, at: t.lastOutputAt || t.createdAt })
+    for (const a of out) a.pinned = Boolean(pinOf(a.kind, a.ref))
+    // pinned but not running: still listed, so it can be opened again
+    for (const p of W.pins) if (!out.some(a => a.kind === p.kind && a.ref === p.ref)) out.push({ kind: p.kind, ref: p.ref, title: p.title, cwd: p.cwd, status: 'closed', detail: `Stopped · ${projectName(p.cwd)}`, at: 0, pinned: true })
     return out.sort((a, b) => (ORDER[a.status] ?? 5) - (ORDER[b.status] ?? 5) || b.at - a.at)
   }
 
   function renderInbox() {
     const box = $('#lanes')
     if (!box) return
-    const list = agents()
+    const all = agents()
+    // pinned ones come first and keep their order, whatever they are doing
+    const list = [...W.pins.map(p => all.find(a => a.kind === p.kind && a.ref === p.ref)), ...all.filter(a => !a.pinned)]
     box.replaceChildren()
     if (!list.length) box.append(h('div', { class: 'lanes-empty' }, 'No agents running. Open a project to start one.'))
     const cur = W.focused
@@ -98,13 +149,14 @@ const WS = (() => {
     const GROUP = st => st === 'waiting' ? 'Needs you' : st === 'done' ? 'Finished' : (st === 'running' || st === 'working' || st === 'starting') ? 'Working' : st === 'limited' ? 'Paused' : (st === 'error' || st === 'exited' || st === 'closed') ? 'Stopped' : 'Idle'
     let group = null
     for (const a of list) {
-      const g = GROUP(a.status)
+      const g = a.pinned ? 'Pinned' : GROUP(a.status)
       if (g !== group) { group = g; box.append(h('div', { class: 'lane-group', 'data-group': g }, g)) }
       const isCur = cur && cur.kind === a.kind && cur.ref === a.ref
-      box.append(h('button', { class: 'lane' + (isCur ? ' active' : ''), 'data-status': a.status, 'data-ref': a.ref, 'data-kind': a.kind, 'aria-current': isCur ? 'true' : null, title: `${a.title} (${a.kind === 'chat' ? 'Claude session' : 'terminal'})`, onclick: () => { reveal(a.kind, a.ref); closeRail() } },
+      box.append(h('div', { class: 'lane-row' }, h('button', { class: 'lane' + (isCur ? ' active' : ''), 'data-status': a.status, 'data-ref': a.ref, 'data-kind': a.kind, 'aria-current': isCur ? 'true' : null, title: `${a.title} (${a.kind === 'chat' ? 'Claude session' : 'terminal'})`, onclick: () => { reveal(a.kind, a.ref); closeRail() } },
         h('span', { class: 'status-dot', role: 'img', 'aria-label': STATUS_TEXT[a.status] || a.status }),
         h('span', { class: 'lane-name' }, a.title, h('span', { class: 'lane-kind', 'aria-label': a.kind === 'chat' ? 'Claude session' : 'terminal' }, icon(a.kind === 'chat' ? 'spark' : 'term'))),
-        h('span', { class: 'lane-activity' }, a.kind === 'chat' ? a.detail : `${W.terms.get(a.ref)?.command || STATUS_TEXT[a.status] || a.status} · ${projectName(a.cwd)}`)))
+        h('span', { class: 'lane-activity' }, a.kind === 'chat' ? a.detail : `${W.terms.get(a.ref)?.command || STATUS_TEXT[a.status] || a.status} · ${projectName(a.cwd)}`)),
+        pinButton(a.kind, a.ref, a.title, 'lane-pin')))
     }
     const waiting = list.filter(a => a.status === 'waiting').length
     document.title = waiting ? `(${waiting}) Homebase` : 'Homebase'
@@ -138,6 +190,13 @@ const WS = (() => {
     if (waitingElsewhere && !fp) parts.push(`${waitingElsewhere} need${waitingElsewhere > 1 ? '' : 's'} you`)
     st.textContent = parts.join(' · ')
     st.dataset.status = fp ? paneStatus(fp) : waitingElsewhere ? 'waiting' : ''
+    const pinBtn = $('#hb-pin')
+    pinBtn.hidden = !fp || fp.kind === 'diff'
+    if (fp) { const on = Boolean(pinOf(fp.kind, fp.ref)); pinBtn.setAttribute('aria-pressed', String(on)); pinBtn.onclick = () => togglePin(fp.kind, fp.ref) }
+    for (const el of $$('#stage .pane')) {
+      const p = t && panesOf(t.root).find(x => x.id === el.dataset.pane), old = $('.pane-pin', el)
+      if (p && old && old.getAttribute('aria-pressed') !== String(Boolean(pinOf(p.kind, p.ref)))) old.replaceWith(pinButton(p.kind, p.ref, paneTitle(p), 'icon-btn sm pane-pin'))
+    }
     // on a phone, sessions waiting elsewhere show as a count on the Back button
     const back = $('#hb-back')
     if (back) { back.dataset.badge = fp && waitingElsewhere ? String(waitingElsewhere) : ''; back.setAttribute('aria-label', fp && waitingElsewhere ? `Back to Home, ${waitingElsewhere} other session${waitingElsewhere > 1 ? 's' : ''} need${waitingElsewhere > 1 ? '' : 's'} you` : 'Back to Home') }
@@ -208,6 +267,7 @@ const WS = (() => {
       p.kind === 'term' && W.terms.get(p.ref)?.command ? h('code', { class: 'pane-sub', title: W.terms.get(p.ref).command }, W.terms.get(p.ref).command) : null,
       h('span', { class: 'pane-tools' },
         p.kind === 'chat' ? h('button', { class: 'icon-btn sm pane-more', title: 'Session settings', 'aria-label': 'Session settings', 'aria-expanded': 'false', onclick: e => { const pane = e.currentTarget.closest('.pane'); const on = pane.classList.toggle('tools-open'); e.currentTarget.setAttribute('aria-expanded', String(on)) } }, moreIcon()) : null,
+        p.kind === 'diff' ? null : pinButton(p.kind, p.ref, paneTitle(p), 'icon-btn sm pane-pin'),
         h('button', { class: 'icon-btn sm', title: 'Split right', 'aria-label': 'Split right', onclick: () => openChooser({ cwd: p.cwd || space()?.cwd, split: { pane: p.id, dir: 'h' } }) }, splitIcon('h')),
         h('button', { class: 'icon-btn sm', title: 'Split down', 'aria-label': 'Split down', onclick: () => openChooser({ cwd: p.cwd || space()?.cwd, split: { pane: p.id, dir: 'v' } }) }, splitIcon('v')),
         panes.length > 1 && !isPhone() ? h('button', { class: 'icon-btn sm', title: W.zoom === p.id ? 'Restore' : 'Zoom', 'aria-label': 'Zoom pane', onclick: () => { W.zoom = W.zoom === p.id ? null : p.id; render() } }, zoomIcon(W.zoom === p.id)) : null,
@@ -419,6 +479,8 @@ const WS = (() => {
   }
 
   async function restartTerm(p) {
+    const pin = pinOf('term', p.ref)
+    if (pin) return openPin(pin)
     const t = await api('/api/terminals', { method: 'POST', body: { cwd: p.cwd, program: p.program, command: p.command, title: p.title } })
     W.terms.set(t.id, t)
     disposeMount(p.id)
@@ -460,6 +522,7 @@ const WS = (() => {
       if (!confirm(`Git refused: ${e.message}\n\nRemove it anyway? Uncommitted changes in that worktree will be lost.`)) return
       try { await go(true) } catch (e2) { alert(`Couldn't remove it: ${e2.message}`); return }
     }
+    setPins(await api('/api/pins').catch(() => W.pins)) // the folder's pins went with it
     for (const t of sp.tabs) for (const p of panesOf(t.root)) await killPaneProcess(p, false)
     W.spaces = W.spaces.filter(x => x !== sp)
     if (mainPath) return openSpace(mainPath)
@@ -467,7 +530,7 @@ const WS = (() => {
     save(); render(); loadAll()
   }
   function closeSpace(sp) {
-    const running = sp.tabs.flatMap(t => panesOf(t.root)).filter(p => ['working', 'waiting'].includes(paneStatus(p))).length
+    const running = busyIn(sp.tabs.flatMap(t => panesOf(t.root)))
     if (running && !confirm(`${running} thing${running > 1 ? 's are' : ' is'} still running in ${sp.name}. Close the space and stop ${running > 1 ? 'them' : 'it'}?`)) return
     ;(async () => {
       for (const t of sp.tabs) for (const p of panesOf(t.root)) await killPaneProcess(p, false)
@@ -497,7 +560,7 @@ const WS = (() => {
         const me = wts.find(w => w.path === sp.cwd)
         if (me && !me.main) add('Worktrees', 'Remove this worktree', `${shortPath(sp.cwd)} · branch ${me.branch} is kept`, () => removeWorktree(sp))
       } catch {}
-      add('Spaces', `Close space ${sp.name}`, 'Stops everything running in it', () => closeSpace(sp))
+      add('Spaces', `Close space ${sp.name}`, 'Stops everything in it that is not pinned', () => closeSpace(sp))
     }
     for (const pr of state.projects || []) if (!W.spaces.some(x => x.cwd === pr.path)) add('Projects', pr.name, 'Open as a space', () => openSpace(pr.path))
     const pref = localStorage.getItem('cw-theme') || 'system'
@@ -603,7 +666,10 @@ const WS = (() => {
   }
 
   /* ---------------- closing ---------------- */
+  // the things in these panes that closing them would interrupt; pinned ones just go on running
+  const busyIn = panes => panes.filter(p => !pinOf(p.kind, p.ref) && ['working', 'waiting'].includes(paneStatus(p))).length
   async function killPaneProcess(p, ask = true) {
+    if (pinOf(p.kind, p.ref)) { disposeMount(p.id); return true }
     const st = paneStatus(p)
     if (p.kind === 'chat') {
       const s = state.sessions.get(p.ref)
@@ -634,7 +700,7 @@ const WS = (() => {
 
   async function closeTab(sp, t) {
     const ps = panesOf(t.root)
-    const busy = ps.filter(p => ['working', 'waiting'].includes(paneStatus(p))).length
+    const busy = busyIn(ps)
     if (busy && !confirm(`${busy} thing${busy > 1 ? 's are' : ' is'} still running in this tab. Close it and stop ${busy > 1 ? 'them' : 'it'}?`)) return
     for (const p of ps) await killPaneProcess(p, false)
     sp.tabs = sp.tabs.filter(x => x !== t)
@@ -662,6 +728,11 @@ const WS = (() => {
   }
 
   function reveal(kind, ref) {
+    const pin = pinOf(kind, ref)
+    if (pin && !pin.live) return openPin(pin)
+    showRef(kind, ref)
+  }
+  function showRef(kind, ref) {
     const loc = findPane(p => p.kind === kind && p.ref === ref)
     if (loc) {
       W.activeSpace = loc.sp.id; loc.sp.activeTab = loc.tab.id; loc.tab.focus = loc.pane.id
@@ -743,6 +814,7 @@ const WS = (() => {
       for (const t of ev.terminals) W.terms.set(t.id, t)
       // pick up terminals/chats started from another device
       for (const sum of ev.sessions) if (!state.sessions.has(sum.id)) attachSession(sum)
+      setPins(ev.pins || [])
       watchTransitions()
       refreshStatuses()
     }
@@ -784,15 +856,16 @@ const WS = (() => {
 
   /* ---------------- boot ---------------- */
   async function init() {
-    const [layout, terms, programs] = await Promise.all([api('/api/layout'), api('/api/terminals'), api('/api/programs').catch(() => [])])
+    const [layout, terms, programs, pins] = await Promise.all([api('/api/layout'), api('/api/terminals'), api('/api/programs').catch(() => []), api('/api/pins').catch(() => [])])
     W.programs = programs
+    W.pins = Array.isArray(pins) ? pins : []
     for (const t of terms) W.terms.set(t.id, t)
     const fix = n => n && (n.t === 'split' ? (n.a && n.b ? { ...n, a: fix(n.a), b: fix(n.b) } : fix(n.a || n.b)) : n)
     W.spaces = (layout.spaces || []).map(sp => ({ ...sp, tabs: (sp.tabs || []).map(t => ({ ...t, root: fix(t.root) })).filter(t => t.root) }))
     W.activeSpace = layout.activeSpace
     // chat panes whose session ended with a restart: offer to continue (handled in mountChat)
-    // running chats that are not in any pane get a tab of their own
-    for (const s of state.sessions.values()) if (!findPane(p => p.kind === 'chat' && p.ref === s.id)) placeChat({ id: s.id, cwd: s.summary.cwd, title: s.summary.title, sdkSessionId: s.summary.sdkSessionId }, { cwd: s.summary.cwd })
+    // running chats that are not in any pane get a tab of their own, except pinned ones, whose tab was closed on purpose
+    for (const s of state.sessions.values()) if (!pinOf('chat', s.id) && !findPane(p => p.kind === 'chat' && p.ref === s.id)) placeChat({ id: s.id, cwd: s.summary.cwd, title: s.summary.title, sdkSessionId: s.summary.sdkSessionId }, { cwd: s.summary.cwd })
     if (!space() && W.spaces[0]) W.activeSpace = W.spaces[0].id
     for (const t of W.terms.values()) lastStatus.set(`term:${t.id}`, t.status)
     for (const s of state.sessions.values()) lastStatus.set(`chat:${s.id}`, chatStatus(s))
@@ -811,7 +884,7 @@ const WS = (() => {
   new MutationObserver(() => { for (const m of W.mounts.values()) m.term.options.theme = termTheme() }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] })
   window.addEventListener('resize', () => requestAnimationFrame(fitAll))
 
-  return { init, render, renderInbox, renderChrome, refreshStatuses, agents, STATUS_TEXT, statusWord, revealChat, reveal, placeChat, removeRef, noteSdkId, openSpace, openChooser, openPalette, newWorktree, state: W }
+  return { init, render, renderInbox, renderChrome, refreshStatuses, agents, STATUS_TEXT, statusWord, pinOf, togglePin, revealChat, reveal, placeChat, removeRef, noteSdkId, openSpace, openChooser, openPalette, newWorktree, state: W }
 })()
 window.WS = WS
 

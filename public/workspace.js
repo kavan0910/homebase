@@ -318,6 +318,42 @@ const WS = (() => {
     }
   }
 
+  /*
+   * xterm.js 6 has no touch scrolling, so on a phone the terminal could not be scrolled back.
+   * A one-finger vertical drag scrolls the history line by line, and a flick keeps gliding.
+   * Short touches are left alone, so a tap still focuses the terminal and opens the keyboard.
+   */
+  function touchScroll(term, el) {
+    let startY = null, lastY = 0, lastT = 0, vel = 0, acc = 0, dragging = false, glide = 0
+    const lineH = () => el.querySelector('.xterm-rows > div')?.getBoundingClientRect().height || 17
+    const move = dy => { acc += dy; const n = Math.trunc(acc / lineH()); if (n) { term.scrollLines(-n); acc -= n * lineH() } }
+    el.addEventListener('touchstart', e => {
+      cancelAnimationFrame(glide)
+      if (e.touches.length !== 1) { startY = null; return }
+      startY = lastY = e.touches[0].clientY; lastT = performance.now(); vel = 0; acc = 0; dragging = false
+    }, { passive: true, capture: true })
+    el.addEventListener('touchmove', e => {
+      if (startY === null || e.touches.length !== 1) return
+      const y = e.touches[0].clientY, t = performance.now()
+      if (!dragging && Math.abs(y - startY) < 8) return
+      dragging = true
+      e.preventDefault(); e.stopPropagation()
+      const dy = y - lastY
+      vel = 0.8 * (dy / Math.max(1, t - lastT)) + 0.2 * vel   // px per ms, smoothed
+      lastY = y; lastT = t
+      move(dy)
+    }, { passive: false, capture: true })
+    el.addEventListener('touchend', e => {
+      if (!dragging) { startY = null; return }
+      e.stopPropagation()
+      startY = null; dragging = false
+      if (matchMedia('(prefers-reduced-motion: reduce)').matches || Math.abs(vel) < 0.2) return
+      let v = vel * 16, prev = performance.now()
+      const step = now => { const k = (now - prev) / 16; prev = now; move(v * k); v *= Math.pow(0.95, k); if (Math.abs(v) > 0.5) glide = requestAnimationFrame(step) }
+      glide = requestAnimationFrame(step)
+    }, { capture: true })
+  }
+
   function mountTerm(p, body) {
     let m = W.mounts.get(p.id)
     if (m && m.ref !== p.ref) { disposeMount(p.id); m = null }
@@ -333,6 +369,7 @@ const WS = (() => {
       const fit = new FitAddon.FitAddon()
       term.loadAddon(fit)
       term.open(el)
+      touchScroll(term, el)
       m = { el, term, fit, ref: p.ref, ws: null, paneId: p.id }
       W.mounts.set(p.id, m)
       connectTerm(m)
